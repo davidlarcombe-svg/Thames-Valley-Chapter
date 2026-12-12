@@ -1,0 +1,255 @@
+// Demo data store: everything lives in this browser (localStorage), nothing is sent anywhere.
+// It lets the site be shown to people before the real database is connected.
+import { todayStr, addDays, bikeLabel, buildRegister, registerCounts, orNull } from './shared.js';
+
+const KEY = 'tvc-demo-v1';
+const ME = 'm-me';
+const uuid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `id-${Math.random().toString(36).slice(2)}${Date.now()}`);
+
+function seed() {
+  const t = todayStr();
+  const d = (n) => addDays(t, n);
+  const person = (id, full_name, road_name, role = 'rider', extra = {}) => ({
+    id, full_name, road_name, role, approved: true,
+    phone: '07700 900' + String(100 + Math.floor(Math.random() * 800)),
+    emergency_name: extra.en || 'Next of kin', emergency_phone: '07700 900' + String(100 + Math.floor(Math.random() * 800)),
+  });
+  const members = [
+    person(ME, 'Jamie Walker', 'Wolfie', 'rider', { en: 'Emma Walker' }),
+    person('m-mark', 'Mark Taylor', 'Tails', 'captain', { en: 'Julie Taylor' }),
+    person('m-sarah', 'Sarah Khan', 'Sparks', 'captain', { en: 'Imran Khan' }),
+    person('m-chris', 'Chris Palmer', 'Boss', 'manager', { en: 'Helen Palmer' }),
+    person('m-dave', 'Dave Morris', 'Moz'),
+    person('m-priya', 'Priya Shah', 'Pri'),
+    person('m-gaz', 'Gary Hughes', 'Gaz'),
+    person('m-tom', 'Tom Reid', ''),
+    person('m-lou', 'Lou Bennett', 'Lulu'),
+    person('m-steve', 'Steve Park', 'Parky'),
+  ];
+  members.push({ id: 'm-new', full_name: 'Rachel Green', road_name: '', role: 'rider', approved: false, phone: '', emergency_name: '', emergency_phone: '' });
+
+  const bike = (id, owner_id, make_model, reg, is_default = true, year = null, colour = '') =>
+    ({ id, owner_id, make_model, reg, is_default, year, colour, created_at: id });
+  const bikes = [
+    bike('b-me1', ME, 'Harley-Davidson Street Glide', 'WR19 TVC', true, 2019, 'Vivid Black'),
+    bike('b-me2', ME, 'Triumph Bonneville T120', 'KX68 RDE', false, 2018, 'Jet Black'),
+    bike('b-mark', 'm-mark', 'Harley-Davidson Road King', 'LV20 MTK'),
+    bike('b-sarah', 'm-sarah', 'Harley-Davidson Sportster S', 'RE71 SKY'),
+    bike('b-chris', 'm-chris', 'Harley-Davidson Heritage Classic', 'CP15 BOS'),
+    bike('b-dave', 'm-dave', 'Harley-Davidson Fat Boy', 'OU17 DVM'),
+    bike('b-priya', 'm-priya', 'Harley-Davidson Street Bob', 'PS22 RYD'),
+    bike('b-gaz', 'm-gaz', 'Harley-Davidson Electra Glide', 'GH14 ZZR'),
+    bike('b-tom', 'm-tom', 'Harley-Davidson Low Rider ST', 'TR23 LOW'),
+    bike('b-lou', 'm-lou', 'Harley-Davidson Breakout', 'LB66 BRK'),
+    bike('b-steve', 'm-steve', 'Harley-Davidson Pan America', 'SP72 ADV'),
+  ];
+
+  const ride = (id, n, title, meet_place, meet_time, end_place, end_time, captain_id, extra = {}) => ({
+    id, title, ride_date: d(n), meet_place, meet_time, meet_detail: extra.meet_detail || '',
+    end_place, end_time, end_detail: extra.end_detail || '', notes: extra.notes || '',
+    captain_id, status: extra.status || 'published', register_closed: !!extra.closed, created_at: id,
+  });
+  const rides = [
+    ride('r-today', 0, 'Chapter meet-up: Windsor', 'Alexandra Gardens, Windsor', '10:00', 'Windsor Great Park', '12:30', 'm-mark',
+      { meet_detail: 'By the river, next to the pay and display', end_detail: 'Cafe by the Savill Garden', notes: 'Short and easy social ride. All bikes welcome. Hi-vis for the marshals please.' }),
+    ride('r-1', 5, 'Breakfast run: Ace Cafe', 'Reading Services, M4 eastbound', '08:00', 'Ace Cafe, London', '10:00', 'm-mark',
+      { meet_detail: 'Fuel station end of the car park', end_detail: 'Park on the forecourt', notes: 'Arrive fuelled. Motorway for the first 30 miles, then A-roads. If it is icy we will post a cancellation here by 07:00.' }),
+    ride('r-2', 12, 'Cotswolds loop', 'Alexandra Gardens, Windsor', '09:00', 'Bourton-on-the-Water', '13:00', 'm-sarah',
+      { notes: 'Approx 95 miles, one coffee stop at Burford. Bring cash for parking.' }),
+    ride('r-3', 26, 'Henley riverside run', 'Membury Services, M4 westbound', '09:30', 'Henley riverside', '12:30', 'm-mark',
+      { meet_detail: 'Westbound side, by the fuel station', end_detail: 'Mill Meadows car park', notes: 'Approx 85 miles, mostly A-roads. Coffee stop at Lambourn.' }),
+    ride('r-draft', 40, 'Spring opener (draft)', 'Reading Services, M4 eastbound', '09:00', 'Brighton seafront', '12:30', null, { status: 'draft', notes: 'Not announced yet.' }),
+    ride('r-p1', -9, 'Autumn leaves to Marlow', 'Reading Services, M4 eastbound', '09:00', 'Marlow', '12:00', 'm-sarah', { closed: true }),
+    ride('r-p2', -23, 'Christmas lights run', 'Alexandra Gardens, Windsor', '18:00', 'Windsor Castle', '20:30', 'm-mark', { closed: true }),
+  ];
+
+  const su = (ride_id, rider_id, bike_id) => ({ ride_id, rider_id, bike_id, created_at: new Date().toISOString() });
+  const signups = [
+    ...['m-me:b-me1', 'm-mark:b-mark', 'm-sarah:b-sarah', 'm-dave:b-dave', 'm-priya:b-priya', 'm-gaz:b-gaz', 'm-tom:b-tom', 'm-lou:b-lou'].map((x) => su('r-today', ...x.split(':'))),
+    ...['m-me:b-me1', 'm-mark:b-mark', 'm-dave:b-dave', 'm-priya:b-priya', 'm-steve:b-steve'].map((x) => su('r-1', ...x.split(':'))),
+    ...['m-sarah:b-sarah', 'm-gaz:b-gaz', 'm-lou:b-lou'].map((x) => su('r-2', ...x.split(':'))),
+    ...['m-mark:b-mark', 'm-chris:b-chris'].map((x) => su('r-3', ...x.split(':'))),
+  ];
+
+  const bikeById = Object.fromEntries(bikes.map((b) => [b.id, b]));
+  const memberById = Object.fromEntries(members.map((m) => [m.id, m]));
+  const ci = (ride_id, rider_id, bike_id, at) => ({
+    id: uuid(), ride_id, rider_id, display_name: memberById[rider_id].full_name,
+    bike_label: bikeLabel(bikeById[bike_id]), checked_in_by: 'm-sarah', checked_in_at: at,
+  });
+  const checkins = [
+    ...['m-me:b-me2', 'm-sarah:b-sarah', 'm-dave:b-dave', 'm-priya:b-priya', 'm-gaz:b-gaz', 'm-lou:b-lou'].map((x) => ci('r-p1', ...x.split(':'), d(-9))),
+    ...['m-me:b-me1', 'm-mark:b-mark', 'm-dave:b-dave', 'm-tom:b-tom'].map((x) => ci('r-p2', ...x.split(':'), d(-23))),
+  ];
+
+  return { v: 1, seededOn: t, members, bikes, rides, signups, checkins };
+}
+
+export function createDemoStore() {
+  let db;
+  const listeners = new Set();
+
+  function load() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+      // Re-seed after three weeks so the sample rides never look out of date.
+      if (saved && saved.v === 1 && saved.seededOn >= addDays(todayStr(), -21)) return saved;
+    } catch { /* private mode or corrupt data: start fresh */ }
+    return seed();
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* keep going in memory */ }
+  }
+  const member = (id) => db.members.find((m) => m.id === id);
+  const me = () => member(ME);
+  const nameOf = (id) => member(id)?.full_name || '';
+
+  function decorate(r) {
+    const going = db.signups.filter((s) => s.ride_id === r.id);
+    const mine = going.find((s) => s.rider_id === ME);
+    return {
+      ...r,
+      captain_name: r.captain_id ? nameOf(r.captain_id) : '',
+      going_count: going.length,
+      my_signup: mine ? { bike_id: mine.bike_id } : null,
+    };
+  }
+
+  const store = {
+    mode: 'demo',
+    async init() { db = load(); save(); return { user: { id: ME, email: 'demo@example.org' } }; },
+    onAuthChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+    async sendCode() {}, async verifyCode() {},
+    async signOut() {},
+    async getSession() { return { user: { id: ME, email: 'demo@example.org' } }; },
+
+    async getMe() {
+      const m = me();
+      return { ...m, email: 'demo@example.org' };
+    },
+    async updateMe(f) {
+      Object.assign(me(), {
+        full_name: String(f.full_name || '').trim() || me().full_name,
+        road_name: f.road_name || '', phone: f.phone || '',
+        emergency_name: f.emergency_name || '', emergency_phone: f.emergency_phone || '',
+      });
+      save();
+    },
+
+    async listRides() {
+      const isMgr = me().role === 'manager';
+      return db.rides
+        .filter((r) => isMgr || r.status !== 'draft')
+        .filter((r) => r.ride_date >= addDays(todayStr(), -120))
+        .sort((a, b) => (a.ride_date + a.meet_time).localeCompare(b.ride_date + b.meet_time))
+        .map(decorate);
+    },
+    async getRide(id) {
+      const r = db.rides.find((x) => x.id === id);
+      if (!r || (r.status === 'draft' && me().role !== 'manager')) return null;
+      const going = db.signups.filter((s) => s.ride_id === id).map((s) => ({
+        rider_id: s.rider_id, name: nameOf(s.rider_id), road_name: member(s.rider_id)?.road_name || '', is_me: s.rider_id === ME,
+      })).sort((a, b) => a.name.localeCompare(b.name, 'en-GB'));
+      return { ride: decorate(r), going };
+    },
+    async saveRide(f, id) {
+      const row = {
+        title: f.title, ride_date: f.ride_date, meet_place: f.meet_place, meet_time: f.meet_time,
+        meet_detail: f.meet_detail || '', end_place: f.end_place, end_time: f.end_time || '',
+        end_detail: f.end_detail || '', notes: f.notes || '', captain_id: f.captain_id || null, status: f.status,
+      };
+      if (id) {
+        Object.assign(db.rides.find((r) => r.id === id), row);
+      } else {
+        id = uuid();
+        db.rides.push({ id, ...row, register_closed: false, created_at: new Date().toISOString() });
+      }
+      save();
+      return decorate(db.rides.find((r) => r.id === id));
+    },
+    async setRideStatus(id, status) {
+      db.rides.find((r) => r.id === id).status = status; save();
+    },
+
+    async listBikes() { return db.bikes.filter((b) => b.owner_id === ME).sort((a, b) => a.created_at.localeCompare(b.created_at)); },
+    async saveBike(f, id) {
+      const row = { make_model: f.make_model, year: f.year ? Number(f.year) : null, colour: f.colour || '', reg: f.reg };
+      if (id) Object.assign(db.bikes.find((b) => b.id === id), row);
+      else {
+        const first = !db.bikes.some((b) => b.owner_id === ME);
+        db.bikes.push({ id: uuid(), owner_id: ME, ...row, is_default: first, created_at: new Date().toISOString() });
+      }
+      save();
+    },
+    async deleteBike(id) {
+      const b = db.bikes.find((x) => x.id === id);
+      db.bikes = db.bikes.filter((x) => x.id !== id);
+      db.signups.forEach((s) => { if (s.bike_id === id) s.bike_id = null; });
+      const next = db.bikes.find((x) => x.owner_id === ME);
+      if (b?.is_default && next) next.is_default = true;
+      save();
+    },
+    async setDefaultBike(id) {
+      db.bikes.filter((b) => b.owner_id === ME).forEach((b) => { b.is_default = b.id === id; });
+      save();
+    },
+
+    async signUp(rideId, bikeId) {
+      if (!db.signups.some((s) => s.ride_id === rideId && s.rider_id === ME)) {
+        db.signups.push({ ride_id: rideId, rider_id: ME, bike_id: bikeId || null, created_at: new Date().toISOString() });
+        save();
+      }
+    },
+    async setSignupBike(rideId, bikeId) {
+      const s = db.signups.find((x) => x.ride_id === rideId && x.rider_id === ME);
+      if (s) { s.bike_id = bikeId || null; save(); }
+    },
+    async withdraw(rideId) {
+      db.signups = db.signups.filter((s) => !(s.ride_id === rideId && s.rider_id === ME)); save();
+    },
+
+    async listMembers() {
+      return db.members.map(({ id, full_name, road_name, role, approved }) => ({ id, full_name, road_name, role, approved }))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB'));
+    },
+    async setRole(id, role) { member(id).role = role; save(); },
+    async approveMember(id) { member(id).approved = true; save(); },
+    async listMemberBikes(id) { return db.bikes.filter((b) => b.owner_id === id); },
+
+    async getRegister(rideId) {
+      const ride = db.rides.find((r) => r.id === rideId);
+      if (!ride) return null;
+      const signups = db.signups.filter((s) => s.ride_id === rideId).map((s) => ({
+        rider_id: s.rider_id, bike_label: bikeLabel(db.bikes.find((b) => b.id === s.bike_id)),
+      }));
+      const checkins = db.checkins.filter((c) => c.ride_id === rideId);
+      const people = Object.fromEntries(db.members.map((m) => [m.id, m]));
+      const rows = buildRegister({ signups, checkins, people });
+      return { ride: decorate(ride), closed: ride.register_closed, rows, counts: registerCounts(rows) };
+    },
+    async checkIn(rideId, { riderId, name, bikeLabel: label }) {
+      if (riderId && db.checkins.some((c) => c.ride_id === rideId && c.rider_id === riderId)) return;
+      db.checkins.push({
+        id: uuid(), ride_id: rideId, rider_id: riderId || null, display_name: name,
+        bike_label: label || '', checked_in_by: ME, checked_in_at: new Date().toISOString(),
+      });
+      save();
+    },
+    async undoCheckIn(id) { db.checkins = db.checkins.filter((c) => c.id !== id); save(); },
+    async setRegisterClosed(rideId, closed) { db.rides.find((r) => r.id === rideId).register_closed = closed; save(); },
+
+    async myStats() {
+      const year = String(new Date().getFullYear());
+      const attended = db.checkins.filter((c) => c.rider_id === ME)
+        .filter((c) => db.rides.find((r) => r.id === c.ride_id)?.ride_date.startsWith(year)).length;
+      return { attended };
+    },
+
+    // Demo-only controls
+    demo: {
+      setRole(role) { me().role = role; save(); },
+      reset() { db = seed(); save(); },
+    },
+  };
+  return store;
+}
