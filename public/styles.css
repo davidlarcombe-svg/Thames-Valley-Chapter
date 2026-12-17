@@ -185,3 +185,10 @@ details.notice summary { cursor: pointer; min-height: 32px; }
 .dir-item:not(:disabled):active { background: rgba(255, 255, 255, .06); }
 .card.pick { display: grid; gap: 4px; }
 .reg-num { margin: 0; font-size: .85rem; }
+
+/* public ride list (signed out) */
+.pub-notes { margin: 8px 0 0; font-size: .9rem; }
+.pub-signin { margin-top: 20px; display: grid; gap: 10px; text-align: center; }
+
+.pub-signin + * {}
+.card.ride .datebox { align-self: flex-start; }

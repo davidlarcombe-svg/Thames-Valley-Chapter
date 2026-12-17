@@ -103,6 +103,8 @@ export function createSupabaseStore(sb) {
     },
 
     // ---------------------------------------------------------------- rides
+    /** Upcoming rides for anyone, signed in or not. No member data. */
+    async listPublicRides() { return ok(await sb.rpc('public_rides')); },
     async listRides() {
       const id = uid();
       const rides = ok(await sb.from('rides').select('*')

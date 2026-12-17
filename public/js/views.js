@@ -50,10 +50,43 @@ export function authShell(content) {
     <main id="main">${content}</main>`;
 }
 
+/** The home page for anyone who has not signed in: upcoming rides, nothing else. */
+export function publicRidesView({ rides }) {
+  const card = (r) => {
+    const p = dateParts(r.ride_date);
+    const cancelled = r.status === 'cancelled';
+    return html`
+      <article class="card ride ${cancelled ? 'is-cancelled' : ''}">
+        <div class="ride-top">
+          <div class="datebox" aria-hidden="true"><span class="mon">${p.mon}</span><span class="day">${p.day}</span><span class="dow">${p.dow}</span></div>
+          <div class="ride-main">
+            <p class="ride-title">${r.title}</p>
+            <span class="visually-hidden">${longDate(r.ride_date)}</span>
+            ${cancelled ? html`<span class="badge danger">Cancelled</span>` : ''}
+            <dl class="where">
+              <div><dt>Meet</dt><dd>${hhmm(r.meet_time)} · ${r.meet_place}${r.meet_detail ? html`<br><span class="muted">${r.meet_detail}</span>` : ''}</dd></div>
+              <div><dt>Finish</dt><dd>${r.end_time ? `${hhmm(r.end_time)} · ` : ''}${r.end_place}${r.end_detail ? html`<br><span class="muted">${r.end_detail}</span>` : ''}</dd></div>
+            </dl>
+            ${r.notes ? html`<p class="muted pub-notes">${r.notes}</p>` : ''}
+          </div>
+        </div>
+      </article>`;
+  };
+  return authShell(html`
+    <h1 class="title">Upcoming rides</h1>
+    <p class="muted">Open to everyone. No sign-up needed to see what is coming up.</p>
+    ${rides.length ? html`<div class="stack">${rides.map(card)}</div>` : html`<p class="empty">No rides are listed at the moment. Check back soon.</p>`}
+    <div class="card pub-signin">
+      <p><strong>Road captain or club manager?</strong></p>
+      <button class="btn primary block" type="button" data-action="show-signin">Sign in</button>
+    </div>`);
+}
+
 export function signInView({ step, email, name, error }) {
   return authShell(html`
+    <p><button class="link" type="button" data-action="hide-signin">← Upcoming rides</button></p>
     <h1 class="title">Sign in</h1>
-    <p class="muted">Club members only. No password to remember.</p>
+    <p class="muted">For road captains, the club manager and members with an account. No password to remember.</p>
     ${error ? html`<div class="notice danger" role="alert">${error}</div>` : ''}
     ${step === 'code' ? html`
       <div class="notice" role="status">We've emailed <strong>${email}</strong>. Tap the link in the email, or type the 6-digit code from it below.</div>

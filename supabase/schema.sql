@@ -615,3 +615,23 @@ create policy checkins_delete on public.checkins for delete to authenticated
 -- ---------------------------------------------------------------------------
 -- update public.profiles set role = 'manager', approved = true
 --  where id = (select id from auth.users where email = 'you@example.com');
+
+
+-- ---------------------------------------------------------------------------
+-- Public ride list: anyone can see upcoming rides (date, meeting place, finish and notes)
+-- without signing in. It contains no member data at all. Nothing else is readable signed out.
+-- ---------------------------------------------------------------------------
+create function public.public_rides()
+returns table (id uuid, title text, ride_date date, meet_place text, meet_time time, meet_detail text,
+               end_place text, end_time time, end_detail text, notes text, status text)
+language sql stable security definer set search_path = ''
+as $$
+  select r.id, r.title, r.ride_date, r.meet_place, r.meet_time, r.meet_detail,
+         r.end_place, r.end_time, r.end_detail, r.notes, r.status
+    from public.rides r
+   where r.status in ('published', 'cancelled') and r.ride_date >= current_date
+   order by r.ride_date, r.meet_time
+   limit 60
+$$;
+revoke execute on function public.public_rides() from public;
+grant  execute on function public.public_rides() to anon, authenticated;

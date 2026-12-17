@@ -113,10 +113,10 @@ function seed() {
     ...members.filter((m) => m.member_number).map((m) => ({
       member_number: m.member_number, full_name: m.full_name, email: m.email || '', mobile: m.phone, hog_number: m.hog_number, hog_expiry: m.hog_expiry,
     })),
-    { member_number: 'TV201', full_name: 'Deb Marsh', email: '', mobile: '07700 900611', hog_number: 'HOG 110 442', hog_expiry: d(300) },
-    { member_number: 'TV202', full_name: 'Ian Cole', email: '', mobile: '07700 900622', hog_number: 'HOG 110 518', hog_expiry: d(120) },
-    { member_number: 'TV203', full_name: 'Paul Reed', email: '', mobile: '07700 900633', hog_number: 'HOG 110 377', hog_expiry: d(-40) },
-    { member_number: 'TV204', full_name: 'Anita Shah', email: '', mobile: '07700 900644', hog_number: 'HOG 110 901', hog_expiry: d(210) },
+    { member_number: 'TV201', full_name: 'Deb Marsh', email: '', mobile: '07700 900611', hog_number: 'H110442', hog_expiry: d(300) },
+    { member_number: 'TV202', full_name: 'Ian Cole', email: '', mobile: '07700 900622', hog_number: 'H110518', hog_expiry: d(120) },
+    { member_number: 'TV203', full_name: 'Paul Reed', email: '', mobile: '07700 900633', hog_number: 'H110377', hog_expiry: d(-40) },
+    { member_number: 'TV204', full_name: 'Anita Shah', email: '', mobile: '07700 900644', hog_number: 'H110901', hog_expiry: d(210) },
     { member_number: 'TV205', full_name: 'Debbie Cross', email: '', mobile: '07700 900655', hog_number: '', hog_expiry: '' },
   ];
   return { v: 2, seededOn: t, members, bikes, rides, signups, checkins, directory };
@@ -251,6 +251,13 @@ export function createDemoStore() {
       db.signups = db.signups.filter((s) => !(s.ride_id === rideId && s.rider_id === ME)); save();
     },
 
+    /** What a visitor who has not signed in sees: upcoming rides only. */
+    async listPublicRides() {
+      return db.rides.filter((r) => r.status !== 'draft' && r.ride_date >= todayStr())
+        .sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.meet_time.localeCompare(b.meet_time))
+        .map(({ id, title, ride_date, meet_place, meet_time, meet_detail, end_place, end_time, end_detail, notes, status }) =>
+          ({ id, title, ride_date, meet_place, meet_time, meet_detail, end_place, end_time, end_detail, notes, status }));
+    },
     async listMembers() {
       return db.members.map(({ id, full_name, road_name, role, approved }) => ({ id, full_name, road_name, role, approved }))
         .sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB'));

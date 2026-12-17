@@ -105,6 +105,10 @@ async function render() {
   const token = ++renderToken;
   const scroll = window.scrollY;
   try {
+    if (location.hash === '#/public' || (!session && !ui.showSignin && ui.signin.step === 'email' && !ui.signin.error)) {
+      $app.innerHTML = V.publicRidesView({ rides: await store.listPublicRides() });
+      return;
+    }
     if (!session) {
       $app.innerHTML = V.signInView(ui.signin);
       return;
@@ -240,9 +244,11 @@ const actions = {
   approve(el) { return act(() => store.approveMember(el.dataset.id), 'Member approved'); },
 
   // sign-in
+  'show-signin'() { ui.showSignin = true; if (location.hash === '#/public') location.hash = '#/'; return render(); },
+  'hide-signin'() { ui.showSignin = false; ui.signin = { step: 'email', email: '', name: '', error: '' }; return render(); },
   'signin-restart'() { ui.signin = { step: 'email', email: ui.signin.email, name: ui.signin.name, error: '' }; return render(); },
   refresh() { return render(); },
-  async signout() { await store.signOut(); session = null; me = null; ui.signin = { step: 'email', email: '', name: '', error: '' }; location.hash = '#/'; return render(); },
+  async signout() { await store.signOut(); session = null; me = null; ui.showSignin = false; ui.signin = { step: 'email', email: '', name: '', error: '' }; location.hash = '#/'; return render(); },
 
   // demo only
   'demo-role'(el) { store.demo.setRole(el.dataset.role); toast(`Now viewing as ${el.textContent.trim().toLowerCase()}`); location.hash = '#/garage'; return render(); },
