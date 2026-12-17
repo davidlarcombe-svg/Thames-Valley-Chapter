@@ -2,7 +2,7 @@
 // It lets the site be shown to people before the real database is connected.
 import { RIDER_FEATURES, todayStr, addDays, bikeLabel, buildRegister, registerCounts, orNull } from './shared.js';
 
-const KEY = 'tvc-demo-v3';
+const KEY = 'tvc-demo-v4';
 const ME = 'm-me';
 const uuid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `id-${Math.random().toString(36).slice(2)}${Date.now()}`);
 

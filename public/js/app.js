@@ -121,7 +121,7 @@ async function render() {
     }
     if (!RIDER_FEATURES && me.role === 'rider') {
       $app.innerHTML = V.authShell(html`<h1 class="title">Road crew only</h1><p class="muted">This app is for road captains and the club manager at the moment. You can see the upcoming rides on the home page without signing in.</p>
-        <div class="row-actions"><a class="btn outline" href="#/public">See upcoming rides</a><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>`);
+        <div class="row-actions">${store.mode === 'demo' ? html`<button class="btn primary" type="button" data-action="demo-reset">Start the demo again</button>` : ''}<a class="btn outline" href="#/public">See upcoming rides</a><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>`);
       return;
     }
     const r = route();
