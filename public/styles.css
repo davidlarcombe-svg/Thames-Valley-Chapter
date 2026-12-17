@@ -85,7 +85,8 @@ textarea { resize: vertical; }
 input::placeholder, textarea::placeholder { color: #70737a; }
 fieldset { border: 1px solid var(--line); margin: 0; }
 legend { font: 600 14px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--orange); padding: 0 6px; }
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+input[type=date], input[type=time] { min-width: 0; }
 
 /* cards */
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
@@ -156,3 +157,23 @@ legend { font: 600 14px var(--head); letter-spacing: .08em; text-transform: uppe
 #toast.bad { background: var(--red); color: #fff; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
 main:has(.actionbar) { padding-bottom: 110px; }
+
+/* pillions, odometer, rider card, reports */
+.reg-pillion { font-size: 14px; }
+.reg-pillion .i { display: inline-block; vertical-align: -4px; margin-right: 4px; width: 18px; height: 18px; color: var(--orange); }
+.reg-odo { font-size: 13px; margin-top: 2px; }
+.reg-tools { display: flex; gap: 8px; margin: 8px 0 2px; }
+.reg-tools .btn { min-width: 0; }
+.membership dd { overflow-wrap: anywhere; }
+.profile-head ~ .membership { margin-left: 16px; margin-right: 16px; }
+.stats.stats-flat { padding: 0; }
+.table-wrap { overflow-x: auto; }
+table.report { width: 100%; border-collapse: collapse; font-size: 15px; }
+table.report th, table.report td { text-align: left; padding: 10px 6px; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: top; }
+table.report thead th { font: 600 12px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+table.report tbody th { font-weight: 600; }
+table.report .num { text-align: right; font-variant-numeric: tabular-nums; }
+details.notice ul { margin: 8px 0 0 18px; list-style: disc; }
+details.notice summary { cursor: pointer; min-height: 32px; }
+
+.membership .where dt { width: 64px; }

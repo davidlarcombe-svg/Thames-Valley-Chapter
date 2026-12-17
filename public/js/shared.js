@@ -1,6 +1,6 @@
 // Small helpers shared by the app and both data stores (no browser-only code in here).
 
-export const ROLE_LABEL = { rider: 'Rider', captain: 'Ride captain', manager: 'Club manager' };
+export const ROLE_LABEL = { rider: 'Rider', captain: 'Road captain', manager: 'Club manager' };
 export const isStaff = (role) => role === 'captain' || role === 'manager';
 export const isManager = (role) => role === 'manager';
 
@@ -42,20 +42,37 @@ export const orNull = (v) => {
 };
 
 /**
- * Turns raw sign-ups and check-ins into the rows the captain sees.
- *   signups:  [{ rider_id, bike_label }]
- *   checkins: [{ id, rider_id|null, display_name, bike_label }]
- *   people:   { [rider_id]: { full_name, road_name, phone, emergency_name, emergency_phone } }
+ * Turns raw sign-ups and check-ins into the rows the road captain sees.
+ *   signups:  [{ rider_id, bike_label, pillion_name }]
+ *   checkins: [{ id, rider_id|null, role, parent_id, display_name, bike_label, odo_start, odo_end }]
+ *             (a pillion is its own check-in row, role 'pillion', parent_id = the rider's check-in)
+ *   people:   { [rider_id]: { full_name, road_name, phone, hog_number, hog_expiry, passenger_name } }
  */
 export function buildRegister({ signups, checkins, people }) {
-  const byRider = new Map(checkins.filter((c) => c.rider_id).map((c) => [c.rider_id, c]));
+  const riders = checkins.filter((c) => c.role !== 'pillion');
+  const pillionOf = new Map(checkins.filter((c) => c.role === 'pillion').map((c) => [c.parent_id, c]));
+  const byRider = new Map(riders.filter((c) => c.rider_id).map((c) => [c.rider_id, c]));
   const seen = new Set();
   const rows = [];
-  const contact = (p = {}) => ({
-    phone: p.phone || '',
-    emergency_name: p.emergency_name || '',
-    emergency_phone: p.emergency_phone || '',
-  });
+
+  const extras = (p = {}, c = null, plannedPillion = '') => {
+    const pil = c ? pillionOf.get(c.id) : null;
+    const odoStart = c?.odo_start ?? null;
+    const odoEnd = c?.odo_end ?? null;
+    return {
+      phone: p.phone || '',
+      hog_number: p.hog_number || '',
+      hog_expiry: p.hog_expiry || '',
+      passenger_name: p.passenger_name || '',
+      pillion: pil
+        ? { id: pil.id, name: pil.display_name, checked: true }
+        // a planned pillion only shows until the rider is checked in; after that the captain's record is what counts
+        : plannedPillion && !c ? { id: null, name: plannedPillion, checked: false } : null,
+      odo_start: odoStart,
+      odo_end: odoEnd,
+      miles: odoStart != null && odoEnd != null ? odoEnd - odoStart : null,
+    };
+  };
 
   for (const s of signups) {
     const p = people[s.rider_id] || {};
@@ -70,10 +87,10 @@ export function buildRegister({ signups, checkins, people }) {
       signed_up: true,
       guest: false,
       checkin: c,
-      ...contact(p),
+      ...extras(p, c, s.pillion_name || ''),
     });
   }
-  for (const c of checkins) {
+  for (const c of riders) {
     if (c.rider_id && seen.has(c.rider_id)) continue;
     const p = c.rider_id ? people[c.rider_id] || {} : {};
     rows.push({
@@ -85,7 +102,7 @@ export function buildRegister({ signups, checkins, people }) {
       signed_up: false,
       guest: !c.rider_id,
       checkin: c,
-      ...contact(p),
+      ...extras(p, c, ''),
     });
   }
   rows.sort((a, b) => a.name.localeCompare(b.name, 'en-GB'));
@@ -94,10 +111,43 @@ export function buildRegister({ signups, checkins, people }) {
 
 export function registerCounts(rows) {
   const signed = rows.filter((r) => r.signed_up);
+  const riders = rows.filter((r) => r.checkin).length;
+  const pillions = rows.filter((r) => r.pillion?.checked).length;
   return {
     signedUp: signed.length,
     checkedSigned: signed.filter((r) => r.checkin).length,
     walkUps: rows.filter((r) => !r.signed_up).length,
-    checked: rows.filter((r) => r.checkin).length,
+    checked: riders,
+    pillions,
+    people: riders + pillions,
   };
+}
+
+/** True when a HOG membership has run out (expiry is a yyyy-mm-dd string). */
+export const isExpired = (d) => !!d && String(d) < todayStr();
+
+/** '2027-03-31' -> '31 Mar 2027' */
+export function niceDate(d) {
+  if (!d) return '';
+  return parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export const fmtMiles = (n) => (n == null ? '' : `${Number(n).toLocaleString('en-GB')} mi`);
+
+/** Rides and miles per person from listAttendance rows. People are matched by member id, otherwise by name. */
+export function summariseAttendance(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    const key = r.member_id || `name:${String(r.name).trim().toLowerCase()}`;
+    let p = by.get(key);
+    if (!p) {
+      p = { key, name: r.name, guest: !r.member_id && r.role !== 'pillion', rides: new Set(), miles: 0, asRider: 0, asPillion: 0 };
+      by.set(key, p);
+    }
+    p.rides.add(r.ride_id);
+    if (r.role === 'pillion') p.asPillion += 1; else p.asRider += 1;
+    if (r.odo_start != null && r.odo_end != null) p.miles += r.odo_end - r.odo_start;
+  }
+  return [...by.values()].map((p) => ({ ...p, rides: p.rides.size, pillionOnly: p.asRider === 0 && p.asPillion > 0 }))
+    .sort((a, b) => b.rides - a.rides || b.miles - a.miles || a.name.localeCompare(b.name, 'en-GB'));
 }

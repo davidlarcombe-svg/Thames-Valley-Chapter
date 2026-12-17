@@ -2,31 +2,39 @@
 // It lets the site be shown to people before the real database is connected.
 import { todayStr, addDays, bikeLabel, buildRegister, registerCounts, orNull } from './shared.js';
 
-const KEY = 'tvc-demo-v1';
+const KEY = 'tvc-demo-v2';
 const ME = 'm-me';
 const uuid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `id-${Math.random().toString(36).slice(2)}${Date.now()}`);
 
 function seed() {
   const t = todayStr();
   const d = (n) => addDays(t, n);
-  const person = (id, full_name, road_name, role = 'rider', extra = {}) => ({
-    id, full_name, road_name, role, approved: true,
-    phone: '07700 900' + String(100 + Math.floor(Math.random() * 800)),
-    emergency_name: extra.en || 'Next of kin', emergency_phone: '07700 900' + String(100 + Math.floor(Math.random() * 800)),
-  });
+  let n = 0;
+  const person = (id, full_name, road_name, role = 'rider', extra = {}) => {
+    n += 1;
+    return {
+      id, full_name, road_name, role, approved: true,
+      member_number: `TV${String(100 + n)}`,
+      hog_number: `H${String(48210 + n * 37)}`,
+      hog_expiry: extra.exp || d(200 + n * 11),
+      passenger_name: extra.pas || '', passenger_phone: extra.pas ? '07700 900' + String(200 + n) : '',
+      phone: '07700 900' + String(300 + n * 7),
+      emergency_name: extra.en || 'Next of kin', emergency_phone: '07700 900' + String(500 + n * 3),
+    };
+  };
   const members = [
-    person(ME, 'Jamie Walker', 'Wolfie', 'rider', { en: 'Emma Walker' }),
+    person(ME, 'Jamie Walker', 'Wolfie', 'rider', { en: 'Emma Walker', pas: 'Emma Walker' }),
     person('m-mark', 'Mark Taylor', 'Tails', 'captain', { en: 'Julie Taylor' }),
     person('m-sarah', 'Sarah Khan', 'Sparks', 'captain', { en: 'Imran Khan' }),
     person('m-chris', 'Chris Palmer', 'Boss', 'manager', { en: 'Helen Palmer' }),
-    person('m-dave', 'Dave Morris', 'Moz'),
+    person('m-dave', 'Dave Morris', 'Moz', 'rider', { pas: 'Sue Morris' }),
     person('m-priya', 'Priya Shah', 'Pri'),
-    person('m-gaz', 'Gary Hughes', 'Gaz'),
-    person('m-tom', 'Tom Reid', ''),
+    person('m-gaz', 'Gary Hughes', 'Gaz', 'rider', { pas: 'Kath Hughes' }),
+    person('m-tom', 'Tom Reid', '', 'rider', { exp: d(-20) }),
     person('m-lou', 'Lou Bennett', 'Lulu'),
     person('m-steve', 'Steve Park', 'Parky'),
   ];
-  members.push({ id: 'm-new', full_name: 'Rachel Green', road_name: '', role: 'rider', approved: false, phone: '', emergency_name: '', emergency_phone: '' });
+  members.push({ id: 'm-new', full_name: 'Rachel Green', road_name: '', role: 'rider', approved: false, member_number: '', hog_number: '', hog_expiry: '', passenger_name: '', passenger_phone: '', phone: '', emergency_name: '', emergency_phone: '' });
 
   const bike = (id, owner_id, make_model, reg, is_default = true, year = null, colour = '') =>
     ({ id, owner_id, make_model, reg, is_default, year, colour, created_at: id });
@@ -63,9 +71,12 @@ function seed() {
     ride('r-p2', -23, 'Christmas lights run', 'Alexandra Gardens, Windsor', '18:00', 'Windsor Castle', '20:30', 'm-mark', { closed: true }),
   ];
 
-  const su = (ride_id, rider_id, bike_id) => ({ ride_id, rider_id, bike_id, created_at: new Date().toISOString() });
+  const su = (ride_id, rider_id, bike_id, pillion_name = '') => ({ ride_id, rider_id, bike_id, pillion_name, created_at: new Date().toISOString() });
   const signups = [
-    ...['m-me:b-me1', 'm-mark:b-mark', 'm-sarah:b-sarah', 'm-dave:b-dave', 'm-priya:b-priya', 'm-gaz:b-gaz', 'm-tom:b-tom', 'm-lou:b-lou'].map((x) => su('r-today', ...x.split(':'))),
+    ...['m-me:b-me1', 'm-mark:b-mark', 'm-sarah:b-sarah', 'm-dave:b-dave', 'm-priya:b-priya', 'm-gaz:b-gaz', 'm-tom:b-tom', 'm-lou:b-lou'].map((x) => {
+      const [rid, bid] = x.split(':');
+      return su('r-today', rid, bid, { 'm-gaz': 'Kath Hughes', 'm-dave': 'Sue Morris' }[rid] || '');
+    }),
     ...['m-me:b-me1', 'm-mark:b-mark', 'm-dave:b-dave', 'm-priya:b-priya', 'm-steve:b-steve'].map((x) => su('r-1', ...x.split(':'))),
     ...['m-sarah:b-sarah', 'm-gaz:b-gaz', 'm-lou:b-lou'].map((x) => su('r-2', ...x.split(':'))),
     ...['m-mark:b-mark', 'm-chris:b-chris'].map((x) => su('r-3', ...x.split(':'))),
@@ -73,16 +84,31 @@ function seed() {
 
   const bikeById = Object.fromEntries(bikes.map((b) => [b.id, b]));
   const memberById = Object.fromEntries(members.map((m) => [m.id, m]));
-  const ci = (ride_id, rider_id, bike_id, at) => ({
-    id: uuid(), ride_id, rider_id, display_name: memberById[rider_id].full_name,
-    bike_label: bikeLabel(bikeById[bike_id]), checked_in_by: 'm-sarah', checked_in_at: at,
+  const ci = (ride_id, rider_id, bike_id, at, odo = null, id = uuid()) => ({
+    id, ride_id, rider_id, role: 'rider', parent_id: null, display_name: memberById[rider_id].full_name,
+    bike_label: bikeLabel(bikeById[bike_id]), odo_start: odo ? odo[0] : null, odo_end: odo ? odo[1] : null,
+    checked_in_by: 'm-sarah', checked_in_at: at,
   });
+  const pillion = (parent, name) => ({
+    id: uuid(), ride_id: parent.ride_id, rider_id: null, role: 'pillion', parent_id: parent.id, display_name: name,
+    bike_label: parent.bike_label, odo_start: null, odo_end: null, checked_in_by: 'm-sarah', checked_in_at: parent.checked_in_at,
+  });
+  const odo = (start, miles) => [start, start + miles];
+  const p1 = [
+    ci('r-p1', 'm-me', 'b-me2', d(-9), odo(20410, 64)), ci('r-p1', 'm-sarah', 'b-sarah', d(-9), odo(5120, 64)),
+    ci('r-p1', 'm-dave', 'b-dave', d(-9), odo(31877, 66)), ci('r-p1', 'm-priya', 'b-priya', d(-9), odo(9033, 64)),
+    ci('r-p1', 'm-gaz', 'b-gaz', d(-9), odo(40215, 65)), ci('r-p1', 'm-lou', 'b-lou', d(-9), odo(12768, 64)),
+  ];
+  const p2 = [
+    ci('r-p2', 'm-me', 'b-me1', d(-23), odo(20310, 31)), ci('r-p2', 'm-mark', 'b-mark', d(-23), odo(15002, 30)),
+    ci('r-p2', 'm-dave', 'b-dave', d(-23), odo(31800, 31)), ci('r-p2', 'm-tom', 'b-tom', d(-23), odo(2210, 30)),
+  ];
   const checkins = [
-    ...['m-me:b-me2', 'm-sarah:b-sarah', 'm-dave:b-dave', 'm-priya:b-priya', 'm-gaz:b-gaz', 'm-lou:b-lou'].map((x) => ci('r-p1', ...x.split(':'), d(-9))),
-    ...['m-me:b-me1', 'm-mark:b-mark', 'm-dave:b-dave', 'm-tom:b-tom'].map((x) => ci('r-p2', ...x.split(':'), d(-23))),
+    ...p1, ...p2,
+    pillion(p1[2], 'Sue Morris'), pillion(p1[4], 'Kath Hughes'), pillion(p2[0], 'Emma Walker'), pillion(p2[2], 'Sue Morris'),
   ];
 
-  return { v: 1, seededOn: t, members, bikes, rides, signups, checkins };
+  return { v: 1, seededOn: t, members, bikes, rides, signups, checkins, directory: [] };
 }
 
 export function createDemoStore() {
@@ -111,7 +137,7 @@ export function createDemoStore() {
       ...r,
       captain_name: r.captain_id ? nameOf(r.captain_id) : '',
       going_count: going.length,
-      my_signup: mine ? { bike_id: mine.bike_id } : null,
+      my_signup: mine ? { bike_id: mine.bike_id, pillion_name: mine.pillion_name || '' } : null,
     };
   }
 
@@ -127,10 +153,12 @@ export function createDemoStore() {
       const m = me();
       return { ...m, email: 'demo@example.org' };
     },
+    async claimMembership() { return true; },
     async updateMe(f) {
       Object.assign(me(), {
         full_name: String(f.full_name || '').trim() || me().full_name,
         road_name: f.road_name || '', phone: f.phone || '',
+        passenger_name: f.passenger_name || '', passenger_phone: f.passenger_phone || '',
         emergency_name: f.emergency_name || '', emergency_phone: f.emergency_phone || '',
       });
       save();
@@ -194,15 +222,19 @@ export function createDemoStore() {
       save();
     },
 
-    async signUp(rideId, bikeId) {
+    async signUp(rideId, bikeId, pillionName) {
       if (!db.signups.some((s) => s.ride_id === rideId && s.rider_id === ME)) {
-        db.signups.push({ ride_id: rideId, rider_id: ME, bike_id: bikeId || null, created_at: new Date().toISOString() });
+        db.signups.push({ ride_id: rideId, rider_id: ME, bike_id: bikeId || null, pillion_name: pillionName || '', created_at: new Date().toISOString() });
         save();
       }
     },
     async setSignupBike(rideId, bikeId) {
       const s = db.signups.find((x) => x.ride_id === rideId && x.rider_id === ME);
       if (s) { s.bike_id = bikeId || null; save(); }
+    },
+    async setSignupPillion(rideId, name) {
+      const s = db.signups.find((x) => x.ride_id === rideId && x.rider_id === ME);
+      if (s) { s.pillion_name = name || ''; save(); }
     },
     async withdraw(rideId) {
       db.signups = db.signups.filter((s) => !(s.ride_id === rideId && s.rider_id === ME)); save();
@@ -220,22 +252,39 @@ export function createDemoStore() {
       const ride = db.rides.find((r) => r.id === rideId);
       if (!ride) return null;
       const signups = db.signups.filter((s) => s.ride_id === rideId).map((s) => ({
-        rider_id: s.rider_id, bike_label: bikeLabel(db.bikes.find((b) => b.id === s.bike_id)),
+        rider_id: s.rider_id, bike_label: bikeLabel(db.bikes.find((b) => b.id === s.bike_id)), pillion_name: s.pillion_name || '',
       }));
       const checkins = db.checkins.filter((c) => c.ride_id === rideId);
-      const people = Object.fromEntries(db.members.map((m) => [m.id, m]));
+      // road captains get name, mobile and HOG details only (no emergency contact)
+      const people = Object.fromEntries(db.members.map((m) => [m.id, {
+        full_name: m.full_name, road_name: m.road_name, phone: m.phone, hog_number: m.hog_number,
+        hog_expiry: m.hog_expiry, passenger_name: m.passenger_name,
+      }]));
       const rows = buildRegister({ signups, checkins, people });
       return { ride: decorate(ride), closed: ride.register_closed, rows, counts: registerCounts(rows) };
     },
-    async checkIn(rideId, { riderId, name, bikeLabel: label }) {
-      if (riderId && db.checkins.some((c) => c.ride_id === rideId && c.rider_id === riderId)) return;
-      db.checkins.push({
-        id: uuid(), ride_id: rideId, rider_id: riderId || null, display_name: name,
-        bike_label: label || '', checked_in_by: ME, checked_in_at: new Date().toISOString(),
-      });
+    async checkIn(rideId, { riderId, name, bikeLabel: label, pillion }) {
+      if (riderId && db.checkins.some((c) => c.ride_id === rideId && c.rider_id === riderId && c.role === 'rider')) return;
+      const parent = {
+        id: uuid(), ride_id: rideId, rider_id: riderId || null, role: 'rider', parent_id: null, display_name: name,
+        bike_label: label || '', odo_start: null, odo_end: null, checked_in_by: ME, checked_in_at: new Date().toISOString(),
+      };
+      db.checkins.push(parent);
+      if (pillion) db.checkins.push({ ...parent, id: uuid(), rider_id: null, role: 'pillion', parent_id: parent.id, display_name: pillion });
       save();
     },
-    async undoCheckIn(id) { db.checkins = db.checkins.filter((c) => c.id !== id); save(); },
+    async undoCheckIn(id) { db.checkins = db.checkins.filter((c) => c.id !== id && c.parent_id !== id); save(); },
+    async setPillion(checkinId, name) {
+      const parent = db.checkins.find((c) => c.id === checkinId);
+      db.checkins = db.checkins.filter((c) => c.parent_id !== checkinId);
+      if (name && parent) db.checkins.push({ ...parent, id: uuid(), rider_id: null, role: 'pillion', parent_id: checkinId, display_name: name, odo_start: null, odo_end: null });
+      save();
+    },
+    async setOdometer(checkinId, start, end) {
+      const c = db.checkins.find((x) => x.id === checkinId);
+      if (start != null && end != null && end < start) throw new Error('The end reading is lower than the start reading.');
+      c.odo_start = start; c.odo_end = end; save();
+    },
     async setRegisterClosed(rideId, closed) { db.rides.find((r) => r.id === rideId).register_closed = closed; save(); },
 
     async myStats() {
@@ -243,6 +292,38 @@ export function createDemoStore() {
       const attended = db.checkins.filter((c) => c.rider_id === ME)
         .filter((c) => db.rides.find((r) => r.id === c.ride_id)?.ride_date.startsWith(year)).length;
       return { attended };
+    },
+
+    /** Every person on every ride between two dates (inclusive), one row each. */
+    async listAttendance(from, to) {
+      const rides = db.rides.filter((r) => r.status !== 'draft' && r.ride_date >= from && r.ride_date <= to);
+      const out = [];
+      for (const r of rides) {
+        for (const c of db.checkins.filter((x) => x.ride_id === r.id)) {
+          const parent = c.role === 'pillion' ? db.checkins.find((x) => x.id === c.parent_id) : c;
+          const m = c.rider_id ? member(c.rider_id) : null;
+          out.push({
+            ride_id: r.id, ride_date: r.ride_date, ride_title: r.title, name: c.display_name, role: c.role,
+            member_id: c.rider_id || null, member_number: m?.member_number || '',
+            bike_label: parent?.bike_label || '', odo_start: parent?.odo_start ?? null, odo_end: parent?.odo_end ?? null,
+            hog_number: m?.hog_number || '', hog_expiry: m?.hog_expiry || '',
+            rides_with: c.role === 'pillion' ? parent?.display_name || '' : '',
+          });
+        }
+      }
+      return out.sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.ride_title.localeCompare(b.ride_title) || a.name.localeCompare(b.name));
+    },
+    async importDirectory(rows) {
+      let added = 0; let updated = 0;
+      for (const r of rows) {
+        const hit = db.directory.find((x) => x.member_number === r.member_number);
+        if (hit) { Object.assign(hit, r); updated += 1; } else { db.directory.push({ ...r }); added += 1; }
+        // demo: link to a sample member with the same number or email so the cards update
+        const m = db.members.find((x) => x.member_number === r.member_number || (r.email && x.email === r.email));
+        if (m) { m.hog_number = r.hog_number; m.hog_expiry = r.hog_expiry; }
+      }
+      save();
+      return { added, updated, skipped: 0 };
     },
 
     // Demo-only controls

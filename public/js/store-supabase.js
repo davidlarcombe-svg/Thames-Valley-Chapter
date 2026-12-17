@@ -68,24 +68,38 @@ export function createSupabaseStore(sb) {
     // ---------------------------------------------------------------- me
     async getMe() {
       const id = uid();
-      const [profile, priv] = await Promise.all([
+      const [profile, priv, emerg, mem] = await Promise.all([
         sb.from('profiles').select('id, full_name, road_name, role, approved').eq('id', id).maybeSingle(),
-        sb.from('member_private').select('phone, emergency_name, emergency_phone').eq('id', id).maybeSingle(),
+        sb.from('member_private').select('phone, passenger_name, passenger_phone').eq('id', id).maybeSingle(),
+        sb.from('member_emergency').select('emergency_name, emergency_phone').eq('id', id).maybeSingle(),
+        sb.from('memberships').select('member_number, hog_number, hog_expiry').eq('id', id).maybeSingle(),
       ]);
       const p = ok(profile);
       if (!p) throw new Error("Your profile isn't set up yet. Please sign out and sign in again.");
-      const x = priv.error ? {} : priv.data || {}; // not readable until approved
+      // these can't be read until the account is approved, so errors here just mean "empty"
+      const x = priv.error ? {} : priv.data || {};
+      const e = emerg.error ? {} : emerg.data || {};
+      const m = mem.error ? {} : mem.data || {};
       return {
         ...p, email: session.user.email,
-        phone: x.phone || '', emergency_name: x.emergency_name || '', emergency_phone: x.emergency_phone || '',
+        phone: x.phone || '', passenger_name: x.passenger_name || '', passenger_phone: x.passenger_phone || '',
+        emergency_name: e.emergency_name || '', emergency_phone: e.emergency_phone || '',
+        member_number: m.member_number || '', hog_number: m.hog_number || '', hog_expiry: m.hog_expiry || '',
       };
     },
     async updateMe(f) {
       const id = uid();
       ok(await sb.from('profiles').update({ full_name: String(f.full_name || '').trim(), road_name: orNull(f.road_name) }).eq('id', id));
       ok(await sb.from('member_private').upsert({
-        id, phone: orNull(f.phone), emergency_name: orNull(f.emergency_name), emergency_phone: orNull(f.emergency_phone),
+        id, phone: orNull(f.phone), passenger_name: orNull(f.passenger_name), passenger_phone: orNull(f.passenger_phone),
       }));
+      ok(await sb.from('member_emergency').upsert({
+        id, emergency_name: orNull(f.emergency_name), emergency_phone: orNull(f.emergency_phone),
+      }));
+    },
+    /** Link this account to the club's member list. Answers true or false and nothing else. */
+    async claimMembership(number) {
+      return ok(await sb.rpc('claim_membership', { p_number: String(number || '').trim() })) === true;
     },
 
     // ---------------------------------------------------------------- rides
@@ -95,7 +109,7 @@ export function createSupabaseStore(sb) {
         .gte('ride_date', addDays(todayStr(), -120)).order('ride_date').order('meet_time'));
       if (!rides.length) return [];
       const [signups, captains] = await Promise.all([
-        sb.from('signups').select('ride_id, rider_id, bike_id').in('ride_id', rides.map((r) => r.id)).then(ok),
+        sb.from('signups').select('ride_id, rider_id, bike_id, pillion_name').in('ride_id', rides.map((r) => r.id)).then(ok),
         profilesById(unique(rides.map((r) => r.captain_id))),
       ]);
       return rides.map((r) => {
@@ -105,7 +119,7 @@ export function createSupabaseStore(sb) {
           ...r,
           captain_name: captains[r.captain_id]?.full_name || '',
           going_count: going.length,
-          my_signup: mine ? { bike_id: mine.bike_id } : null,
+          my_signup: mine ? { bike_id: mine.bike_id, pillion_name: mine.pillion_name || '' } : null,
         };
       });
     },
@@ -113,7 +127,7 @@ export function createSupabaseStore(sb) {
       const id = uid();
       const ride = ok(await sb.from('rides').select('*').eq('id', rideId).maybeSingle());
       if (!ride) return null;
-      const signups = ok(await sb.from('signups').select('rider_id, bike_id').eq('ride_id', rideId));
+      const signups = ok(await sb.from('signups').select('rider_id, bike_id, pillion_name').eq('ride_id', rideId));
       const people = await profilesById(unique([...signups.map((s) => s.rider_id), ride.captain_id]));
       const mine = signups.find((s) => s.rider_id === id);
       const going = signups.map((s) => ({
@@ -125,7 +139,7 @@ export function createSupabaseStore(sb) {
       return {
         ride: {
           ...ride, captain_name: people[ride.captain_id]?.full_name || '',
-          going_count: signups.length, my_signup: mine ? { bike_id: mine.bike_id } : null,
+          going_count: signups.length, my_signup: mine ? { bike_id: mine.bike_id, pillion_name: mine.pillion_name || '' } : null,
         },
         going,
       };
@@ -156,12 +170,17 @@ export function createSupabaseStore(sb) {
     async setDefaultBike(bikeId) { ok(await sb.rpc('set_default_bike', { p_bike: bikeId })); },
 
     // ---------------------------------------------------------------- sign-ups
-    async signUp(rideId, bikeId) {
-      const { error } = await sb.from('signups').insert({ ride_id: rideId, rider_id: uid(), bike_id: bikeId || null });
+    async signUp(rideId, bikeId, pillionName) {
+      const { error } = await sb.from('signups').insert({
+        ride_id: rideId, rider_id: uid(), bike_id: bikeId || null, pillion_name: orNull(pillionName),
+      });
       if (error && error.code !== '23505') throw friendly(error); // already signed up is fine
     },
     async setSignupBike(rideId, bikeId) {
       ok(await sb.from('signups').update({ bike_id: bikeId || null }).eq('ride_id', rideId).eq('rider_id', uid()));
+    },
+    async setSignupPillion(rideId, name) {
+      ok(await sb.from('signups').update({ pillion_name: orNull(name) }).eq('ride_id', rideId).eq('rider_id', uid()));
     },
     async withdraw(rideId) {
       ok(await sb.from('signups').delete().eq('ride_id', rideId).eq('rider_id', uid()));
@@ -182,35 +201,100 @@ export function createSupabaseStore(sb) {
       const ride = ok(await sb.from('rides').select('*').eq('id', rideId).maybeSingle());
       if (!ride) return null;
       const [signups, checkins] = await Promise.all([
-        sb.from('signups').select('rider_id, bike_id').eq('ride_id', rideId).then(ok),
-        sb.from('checkins').select('id, rider_id, display_name, bike_label').eq('ride_id', rideId).then(ok),
+        sb.from('signups').select('rider_id, bike_id, pillion_name').eq('ride_id', rideId).then(ok),
+        sb.from('checkins').select('id, rider_id, role, parent_id, display_name, bike_label, odo_start, odo_end').eq('ride_id', rideId).then(ok),
       ]);
       const riderIds = unique([...signups.map((s) => s.rider_id), ...checkins.map((c) => c.rider_id)]);
       const bikeIds = unique(signups.map((s) => s.bike_id));
-      const [profiles, privates, bikes] = await Promise.all([
+      const [profiles, privates, memberships, bikes] = await Promise.all([
         riderIds.length ? sb.from('profiles').select('id, full_name, road_name').in('id', riderIds).then(ok) : [],
-        riderIds.length ? sb.from('member_private').select('id, phone, emergency_name, emergency_phone').in('id', riderIds).then(ok) : [],
+        riderIds.length ? sb.from('member_private').select('id, phone, passenger_name').in('id', riderIds).then(ok) : [],
+        riderIds.length ? sb.from('memberships').select('id, hog_number, hog_expiry').in('id', riderIds).then(ok) : [],
         bikeIds.length ? sb.from('bikes').select('id, make_model, reg').in('id', bikeIds).then(ok) : [],
       ]);
+      // road captains get name, mobile and HOG details only. Emergency contacts are not requested here.
       const people = {};
-      profiles.forEach((p) => { people[p.id] = { ...p }; });
-      privates.forEach((p) => { people[p.id] = { ...people[p.id], ...p }; });
+      [...profiles, ...privates, ...memberships].forEach((p) => { people[p.id] = { ...people[p.id], ...p }; });
       const bikeById = Object.fromEntries(bikes.map((b) => [b.id, b]));
       const rows = buildRegister({
-        signups: signups.map((s) => ({ rider_id: s.rider_id, bike_label: bikeLabel(bikeById[s.bike_id]) })),
+        signups: signups.map((s) => ({ rider_id: s.rider_id, bike_label: bikeLabel(bikeById[s.bike_id]), pillion_name: s.pillion_name || '' })),
         checkins, people,
       });
       return { ride, closed: ride.register_closed, rows, counts: registerCounts(rows) };
     },
-    async checkIn(rideId, { riderId, name, bikeLabel: label }) {
-      const { error } = await sb.from('checkins').insert({
+    async checkIn(rideId, { riderId, name, bikeLabel: label, pillion }) {
+      const { data, error } = await sb.from('checkins').insert({
         ride_id: rideId, rider_id: riderId || null, display_name: name, bike_label: orNull(label),
-      });
-      if (error && error.code !== '23505') throw friendly(error); // already checked in is fine
+      }).select('id').single();
+      if (error) {
+        if (error.code === '23505') return; // already checked in is fine
+        throw friendly(error);
+      }
+      if (pillion) {
+        ok(await sb.from('checkins').insert({
+          ride_id: rideId, role: 'pillion', parent_id: data.id, display_name: pillion, bike_label: orNull(label),
+        }));
+      }
     },
-    async undoCheckIn(checkinId) { ok(await sb.from('checkins').delete().eq('id', checkinId)); },
+    async undoCheckIn(checkinId) { ok(await sb.from('checkins').delete().eq('id', checkinId)); }, // a pillion goes with the rider
+    /** Add, change or (with an empty name) remove the pillion on a rider's check-in. */
+    async setPillion(checkinId, name) {
+      const parent = ok(await sb.from('checkins').select('ride_id, bike_label').eq('id', checkinId).single());
+      ok(await sb.from('checkins').delete().eq('parent_id', checkinId));
+      const n = String(name || '').trim();
+      if (n) {
+        ok(await sb.from('checkins').insert({
+          ride_id: parent.ride_id, role: 'pillion', parent_id: checkinId, display_name: n, bike_label: parent.bike_label,
+        }));
+      }
+    },
+    async setOdometer(checkinId, start, end) {
+      if (start != null && end != null && end < start) throw new Error('The end reading is lower than the start reading.');
+      ok(await sb.from('checkins').update({ odo_start: start, odo_end: end }).eq('id', checkinId));
+    },
     async setRegisterClosed(rideId, closed) {
       ok(await sb.rpc('set_register_closed', { p_ride: rideId, p_closed: closed }));
+    },
+
+    /** Every person on every ride between two dates (inclusive), one row each. Pages through the results. */
+    async listAttendance(from, to) {
+      const rides = ok(await sb.from('rides').select('id, title, ride_date')
+        .gte('ride_date', from).lte('ride_date', to).neq('status', 'draft').order('ride_date'));
+      if (!rides.length) return [];
+      const rideById = Object.fromEntries(rides.map((r) => [r.id, r]));
+      const rows = [];
+      for (let i = 0; i < rides.length; i += 40) {
+        const ids = rides.slice(i, i + 40).map((r) => r.id);
+        for (let from0 = 0; ; from0 += 1000) {
+          const page = ok(await sb.from('checkins')
+            .select('id, ride_id, rider_id, role, parent_id, display_name, bike_label, odo_start, odo_end')
+            .in('ride_id', ids).order('id').range(from0, from0 + 999));
+          rows.push(...page);
+          if (page.length < 1000) break;
+        }
+      }
+      const memberIds = unique(rows.map((c) => c.rider_id));
+      const ms = memberIds.length
+        ? ok(await sb.from('memberships').select('id, member_number, hog_number, hog_expiry').in('id', memberIds))
+        : [];
+      const memb = Object.fromEntries(ms.map((m) => [m.id, m]));
+      const byId = Object.fromEntries(rows.map((c) => [c.id, c]));
+      return rows.map((c) => {
+        const parent = c.role === 'pillion' ? byId[c.parent_id] : c;
+        const m = c.rider_id ? memb[c.rider_id] || {} : {};
+        const r = rideById[c.ride_id];
+        return {
+          ride_id: c.ride_id, ride_date: r.ride_date, ride_title: r.title, name: c.display_name, role: c.role,
+          member_id: c.rider_id || null, member_number: m.member_number || '',
+          bike_label: parent?.bike_label || '', odo_start: parent?.odo_start ?? null, odo_end: parent?.odo_end ?? null,
+          hog_number: m.hog_number || '', hog_expiry: m.hog_expiry || '',
+          rides_with: c.role === 'pillion' ? parent?.display_name || '' : '',
+        };
+      }).sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.ride_title.localeCompare(b.ride_title) || a.name.localeCompare(b.name, 'en-GB'));
+    },
+    async importDirectory(members) {
+      const out = ok(await sb.rpc('import_directory', { p_rows: members }));
+      return { added: out.added || 0, updated: out.updated || 0, skipped: out.skipped || 0 };
     },
 
     async myStats() {

@@ -1,12 +1,12 @@
 # Thames Valley Chapter ride app
 
-A small web app for a motorcycle club. The club manager posts rides, riders tap **I'm going**, and ride captains check riders in on the day. Riders keep their bikes and number plates in their own garage. Attendance is saved.
+A small web app for a motorcycle club. The club manager posts rides, riders tap **I'm going**, and road captains check everyone in on the day: riders, pillions and guests, with odometer readings. That register, not the sign-up list, is the record of who actually rode. The manager can see rides and miles per person and download the lot as a CSV.
 
 It is plain HTML, CSS and JavaScript (no build step), with Supabase for sign-in and the database, hosted on Netlify.
 
 ## Try it now (demo mode)
 
-With `public/config.js` left blank the app runs in **demo mode**: sample rides and riders, saved only in that browser. Use the demo controls at the bottom of the Garage tab to look at the app as a rider, ride captain or club manager. Nothing leaves the device.
+With `public/config.js` left blank the app runs in **demo mode**: sample rides and riders, saved only in that browser. Use the demo controls at the bottom of the Garage tab to look at the app as a rider, road captain or club manager. Nothing leaves the device.
 
 Run it locally with any static server, for example `cd public && python3 -m http.server 8000`.
 
@@ -24,17 +24,26 @@ Run it locally with any static server, for example `cd public && python3 -m http
    where id = (select id from auth.users where email = 'you@example.com');
    ```
 
-   Do this **before** inviting anyone. After that, new sign-ups wait on the *Members* screen until the manager approves them and can promote people to ride captain.
+   Do this **before** inviting anyone.
+7. **Import the member list.** Export your members from Membermojo as a CSV (it needs a unique *member number*, name and email; mobile, HOG number and HOG expiry are optional) and upload it under Garage → Import members. Run it again whenever the list changes.
+
+## How people join (and why it protects member data)
+
+Nobody can search or browse names to register. A new person signs in with their email, then enters their **member number**. The app links them only if the number *and* the email both match the imported list, and it only ever answers "matched" or "not matched". It never shows anyone's name, number or membership. After 8 wrong attempts in an hour it locks that person out for the hour. Anyone who doesn't match waits for the manager to approve them by hand (useful for people not on the list yet).
+
+Road captains see a rider's **name, mobile number and HOG number and expiry**. Emergency contacts are held separately and only the rider and the club manager can see them.
 
 ## Who can do what
 
-| | Rider | Ride captain | Club manager |
+| | Rider | Road captain | Club manager |
 |---|---|---|---|
-| See published rides, say "I'm going" | yes | yes | yes |
-| Manage own bikes and details | yes | yes | yes |
-| Check riders in, add walk-ups, close the register | no | yes | yes |
-| See riders' phone and emergency contact | own only | yes | yes |
+| See published rides, say "I'm going" (with a pillion if wanted) | yes | yes | yes |
+| Manage own bikes, regular passenger and details | yes | yes | yes |
+| Check riders, pillions and guests in; enter odometer readings; close the register | no | yes | yes |
+| See a rider's mobile, HOG number and expiry | own only | yes | yes |
+| See a rider's emergency contact | own only | no | yes |
 | Post, edit, cancel rides; approve members; set roles | no | no | yes |
+| Import the member list; attendance report and CSV downloads | no | no | yes |
 
 These rules are enforced in the database (row level security), not just hidden in the screens.
 
@@ -46,3 +55,4 @@ Netlify publishes the `public` folder (see `netlify.toml`); there is no build co
 
 - `public/` the site: `index.html`, `styles.css`, `config.js`, `js/` (screens in `views.js`, routing in `app.js`, data in `store-demo.js` and `store-supabase.js`), `vendor/supabase.js` (supabase-js, vendored so the site has no runtime CDN dependency)
 - `supabase/schema.sql` database tables, rules and helper functions
+- `public/js/csv.js` reads the Membermojo CSV and writes the report CSVs

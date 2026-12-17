@@ -1,6 +1,7 @@
 // App shell: routing, event handling and rendering. Screens live in views.js, data in the stores.
 import { createStore } from './store.js';
-import { isStaff, isManager, todayStr, cleanReg, bikeLabel } from './shared.js';
+import { isStaff, isManager, todayStr, cleanReg, summariseAttendance } from './shared.js';
+import { parseCsv, buildMembers, toCsv } from './csv.js';
 import { html } from './ui.js';
 import * as V from './views.js';
 
@@ -10,7 +11,10 @@ const $toast = document.getElementById('toast');
 let store;
 let me = null;
 let session = null;
-const ui = { tab: 'upcoming', modal: null, signin: { step: 'email', email: '', name: '', error: '' } };
+const ui = {
+  tab: 'upcoming', modal: null, signin: { step: 'email', email: '', name: '', error: '' },
+  claimError: '', report: { from: `${new Date().getFullYear()}-01-01`, to: todayStr() }, import: { text: '', result: null },
+};
 let renderToken = 0;
 let toastTimer;
 
@@ -55,7 +59,7 @@ async function getPage(r) {
       return { active: 'rides', content: V.rideView({ me, ride: data.ride, going: data.going, bikes }) };
     }
     case 'checkin': {
-      if (!staff) return { active: 'rides', content: V.messageView('Not available', 'Check-in is for ride captains and the club manager.') };
+      if (!staff) return { active: 'rides', content: V.messageView('Not available', 'Check-in is for road captains and the club manager.') };
       if (!r.arg) return { active: 'checkin', content: V.checkinIndexView({ rides: await store.listRides() }) };
       const reg = await store.getRegister(r.arg);
       if (!reg) return { active: 'checkin', content: V.messageView('Ride not found', 'That ride is no longer available.') };
@@ -82,6 +86,17 @@ async function getPage(r) {
       if (r.name === 'edit' && !data) return { active: 'rides', content: V.messageView('Ride not found', 'It may have been removed.') };
       return { active: 'new', content: V.rideFormView({ ride: data?.ride, members }) };
     }
+    case 'reports': {
+      if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can see reports.') };
+      const rows = await store.listAttendance(ui.report.from, ui.report.to);
+      return { active: 'garage', content: V.reportsView({ rows, from: ui.report.from, to: ui.report.to }) };
+    }
+    case 'import': {
+      if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can import members.') };
+      const parsed = ui.import.text.trim() ? buildMembers(parseCsv(ui.import.text)) : null;
+      ui.import.parsed = parsed;
+      return { active: 'garage', content: V.importView({ parsed, text: ui.import.text, result: ui.import.result }) };
+    }
     case 'members': {
       if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can manage members.') };
       return { active: 'garage', content: V.membersView({ me, members: await store.listMembers() }) };
@@ -102,7 +117,7 @@ async function render() {
     me = await store.getMe();
     if (token !== renderToken) return;
     if (!me.approved) {
-      $app.innerHTML = V.pendingView({ me });
+      $app.innerHTML = V.pendingView({ me, error: ui.claimError });
       return;
     }
     const r = route();
@@ -122,6 +137,16 @@ async function render() {
       ${store.mode === 'supabase' ? html`<button class="btn ghost" type="button" data-action="signout">Sign out</button>` : ''}</main>`;
   }
 }
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name.replace(/[^\w .-]+/g, '');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
 const redraw = () => { ui.keepScroll = true; return render(); };
 
 // ---------------------------------------------------------------------------
@@ -134,11 +159,12 @@ const actions = {
     const id = el.dataset.id;
     if (el.dataset.going) return act(() => store.withdraw(id), 'Removed from this ride');
     const bike = (await store.listBikes()).find((b) => b.is_default);
-    return act(() => store.signUp(id, bike?.id), "You're going");
+    return act(() => store.signUp(id, bike?.id, null), "You're going");
   },
   async go(el) {
     const sel = document.getElementById('bike');
-    return act(() => store.signUp(el.dataset.id, sel ? sel.value : null), "You're going");
+    const pil = document.getElementById('pillion');
+    return act(() => store.signUp(el.dataset.id, sel ? sel.value : null, pil ? pil.value.trim() : null), "You're going");
   },
   withdraw(el) { return act(() => store.withdraw(el.dataset.id), 'Removed from this ride'); },
 
@@ -151,14 +177,23 @@ const actions = {
   // check-in
   checkin(el) {
     const id = route().arg;
-    const { rider, name, bike } = el.dataset;
-    return act(() => store.checkIn(id, { riderId: rider || null, name, bikeLabel: bike }), `${name} checked in`);
+    const { rider, name, bike, pillion } = el.dataset;
+    return act(() => store.checkIn(id, { riderId: rider || null, name, bikeLabel: bike, pillion: pillion || null }), `${name} checked in`);
   },
   'undo-checkin'(el) { return act(() => store.undoCheckIn(el.dataset.id), 'Check-in removed'); },
   'register-toggle'(el) {
     const closing = !el.dataset.closed;
     if (closing && !confirm('Close the register? Only the club manager can change it afterwards.')) return;
     return act(() => store.setRegisterClosed(el.dataset.id, closing), closing ? 'Register closed' : 'Register reopened');
+  },
+  'pillion-open'(el) {
+    ui.modal = { type: 'pillion', id: el.dataset.id, name: el.dataset.name, who: el.dataset.who, has: !!el.dataset.has };
+    return redraw();
+  },
+  'pillion-remove'(el) { ui.modal = null; return act(() => store.setPillion(el.dataset.id, ''), 'Pillion removed'); },
+  'odo-open'(el) {
+    ui.modal = { type: 'odo', id: el.dataset.id, start: el.dataset.start, end: el.dataset.end, who: el.dataset.who };
+    return redraw();
   },
   'walkup-open'() { ui.modal = { type: 'walkup', mode: 'member', memberId: '' }; return redraw(); },
   'walkup-mode'(el) { ui.modal = { type: 'walkup', mode: el.dataset.mode, memberId: '' }; return redraw(); },
@@ -177,6 +212,31 @@ const actions = {
   'modal-close'() { ui.modal = null; return redraw(); },
   'modal-backdrop'(el, ev) { if (ev.target === el) { ui.modal = null; return redraw(); } },
 
+  async 'csv-attendance'() {
+    const rows = await store.listAttendance(ui.report.from, ui.report.to);
+    const header = ['Date', 'Ride', 'Name', 'Role', 'Member number', 'Travelling with', 'Bike', 'Odometer start', 'Odometer end', 'Miles', 'HOG number', 'HOG expiry'];
+    const data = rows.map((r) => [
+      r.ride_date, r.ride_title, r.name, r.role === 'pillion' ? 'Pillion' : 'Rider', r.member_number, r.rides_with, r.bike_label,
+      r.odo_start, r.odo_end, r.odo_start != null && r.odo_end != null ? r.odo_end - r.odo_start : null, r.hog_number, r.hog_expiry,
+    ]);
+    download(`attendance ${ui.report.from} to ${ui.report.to}.csv`, toCsv(header, data));
+  },
+  async 'csv-totals'() {
+    const totals = summariseAttendance(await store.listAttendance(ui.report.from, ui.report.to));
+    const header = ['Name', 'Member', 'Rides', 'As rider', 'As pillion', 'Miles'];
+    download(`totals ${ui.report.from} to ${ui.report.to}.csv`, toCsv(header, totals.map((p) => [p.name, p.guest || p.pillionOnly ? 'No' : 'Yes', p.rides, p.asRider, p.asPillion, p.miles])));
+  },
+  async 'import-go'() {
+    const members = ui.import.parsed?.members || [];
+    if (!members.length) return;
+    if (!confirm(`Import ${members.length} members? Existing members with the same number will be updated.`)) return;
+    try {
+      ui.import.result = await store.importDirectory(members);
+      ui.import.text = ''; ui.import.parsed = null;
+      toast('Member list imported');
+    } catch (e) { fail(e); }
+    return render();
+  },
   approve(el) { return act(() => store.approveMember(el.dataset.id), 'Member approved'); },
 
   // sign-in
@@ -220,6 +280,35 @@ const forms = {
       // the auth listener redraws
     } catch (e) { ui.signin.error = e.message; return render(); }
   },
+  async claim(f) {
+    ui.claimError = '';
+    try {
+      const matched = await store.claimMembership(String(f.get('member_number')));
+      if (!matched) ui.claimError = "We couldn't match that number to your email address. Check both, or wait for the club manager to approve you.";
+      else toast('Membership linked. Welcome!');
+    } catch (e) { ui.claimError = e.message; }
+    return render();
+  },
+  pillion(f) {
+    ui.modal = null;
+    return act(() => store.setPillion(f.get('id'), String(f.get('name') || '').trim()), 'Pillion saved');
+  },
+  odo(f) {
+    const num = (v) => { const t = String(v || '').replace(/[,\s]/g, ''); return t === '' ? null : Number(t); };
+    const start = num(f.get('start'));
+    const end = num(f.get('end'));
+    if ([start, end].some((n) => n != null && (!Number.isInteger(n) || n < 0 || n > 9999999))) { toast('Enter whole miles, e.g. 12450', true); return; }
+    if (start != null && end != null && end < start) { toast('The end reading is lower than the start', true); return; }
+    ui.modal = null;
+    return act(() => store.setOdometer(f.get('id'), start, end), 'Odometer saved');
+  },
+  report(f) {
+    const from = String(f.get('from'));
+    const to = String(f.get('to'));
+    if (from > to) { toast('The start date is after the end date', true); return; }
+    ui.report = { from, to };
+    return render();
+  },
   profile(f) {
     return act(() => store.updateMe(Object.fromEntries(f)), 'Details saved');
   },
@@ -240,11 +329,11 @@ const forms = {
       const name = sel.options[sel.selectedIndex].textContent.replace(/\s*“.*”$/, '').trim();
       const bsel = document.querySelector('#wb');
       const bikeText = f.get('bike') ? bsel.options[bsel.selectedIndex].textContent : '';
-      who = { riderId: memberId, name, bikeLabel: bikeText };
+      who = { riderId: memberId, name, bikeLabel: bikeText, pillion: String(f.get('pillion') || '').trim() || null };
     } else {
       const name = String(f.get('name')).trim();
       if (!name) { toast('Add a name', true); return; }
-      who = { riderId: null, name, bikeLabel: String(f.get('bike_text') || '').trim() };
+      who = { riderId: null, name, bikeLabel: String(f.get('bike_text') || '').trim(), pillion: String(f.get('pillion') || '').trim() || null };
     }
     ui.modal = null;
     return act(() => store.checkIn(id, who), `${who.name} checked in`);
@@ -287,6 +376,15 @@ document.addEventListener('change', (ev) => {
   if (kind === 'set-bike') {
     // only matters if already signed up; otherwise the choice is used when tapping "I'm going"
     store.getRide(el.dataset.id).then((d) => (d?.ride.my_signup ? act(() => store.setSignupBike(el.dataset.id, el.value), 'Bike updated') : null)).catch(fail);
+  } else if (kind === 'set-pillion') {
+    store.getRide(el.dataset.id).then((d) => (d?.ride.my_signup ? act(() => store.setSignupPillion(el.dataset.id, el.value.trim()), 'Pillion saved') : null)).catch(fail);
+  } else if (kind === 'import-file') {
+    const file = el.files?.[0];
+    if (!file) return;
+    if (file.size > 3_000_000) { toast('That file is too big for a member list', true); return; }
+    file.text().then((t) => { ui.import.text = t; ui.import.result = null; return render(); }).catch(fail);
+  } else if (kind === 'import-text') {
+    ui.import.text = el.value; ui.import.result = null; render();
   } else if (kind === 'role') {
     act(() => store.setRole(el.dataset.id, el.value), 'Role updated');
   } else if (kind === 'walkup-member') {
