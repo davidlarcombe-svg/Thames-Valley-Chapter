@@ -2,7 +2,7 @@
 // It lets the site be shown to people before the real database is connected.
 import { todayStr, addDays, bikeLabel, buildRegister, registerCounts, orNull } from './shared.js';
 
-const KEY = 'tvc-demo-v2';
+const KEY = 'tvc-demo-v3';
 const ME = 'm-me';
 const uuid = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `id-${Math.random().toString(36).slice(2)}${Date.now()}`);
 
@@ -108,7 +108,18 @@ function seed() {
     pillion(p1[2], 'Sue Morris'), pillion(p1[4], 'Kath Hughes'), pillion(p2[0], 'Emma Walker'), pillion(p2[2], 'Sue Morris'),
   ];
 
-  return { v: 1, seededOn: t, members, bikes, rides, signups, checkins, directory: [] };
+  // The imported Membermojo list: the sample members plus some who have never opened the app.
+  const directory = [
+    ...members.filter((m) => m.member_number).map((m) => ({
+      member_number: m.member_number, full_name: m.full_name, email: m.email || '', mobile: m.phone, hog_number: m.hog_number, hog_expiry: m.hog_expiry,
+    })),
+    { member_number: 'TV201', full_name: 'Deb Marsh', email: '', mobile: '07700 900611', hog_number: 'HOG 110 442', hog_expiry: d(300) },
+    { member_number: 'TV202', full_name: 'Ian Cole', email: '', mobile: '07700 900622', hog_number: 'HOG 110 518', hog_expiry: d(120) },
+    { member_number: 'TV203', full_name: 'Paul Reed', email: '', mobile: '07700 900633', hog_number: 'HOG 110 377', hog_expiry: d(-40) },
+    { member_number: 'TV204', full_name: 'Anita Shah', email: '', mobile: '07700 900644', hog_number: 'HOG 110 901', hog_expiry: d(210) },
+    { member_number: 'TV205', full_name: 'Debbie Cross', email: '', mobile: '07700 900655', hog_number: '', hog_expiry: '' },
+  ];
+  return { v: 2, seededOn: t, members, bikes, rides, signups, checkins, directory };
 }
 
 export function createDemoStore() {
@@ -119,7 +130,7 @@ export function createDemoStore() {
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       // Re-seed after three weeks so the sample rides never look out of date.
-      if (saved && saved.v === 1 && saved.seededOn >= addDays(todayStr(), -21)) return saved;
+      if (saved && saved.v === 2 && saved.seededOn >= addDays(todayStr(), -21)) return saved;
     } catch { /* private mode or corrupt data: start fresh */ }
     return seed();
   }
@@ -260,10 +271,35 @@ export function createDemoStore() {
         full_name: m.full_name, road_name: m.road_name, phone: m.phone, hog_number: m.hog_number,
         hog_expiry: m.hog_expiry, passenger_name: m.passenger_name,
       }]));
+      db.directory.forEach((x) => { people['n:' + x.member_number] = { phone: x.mobile, hog_number: x.hog_number, hog_expiry: x.hog_expiry }; });
       const rows = buildRegister({ signups, checkins, people });
       return { ride: decorate(ride), closed: ride.register_closed, rows, counts: registerCounts(rows) };
     },
-    async checkIn(rideId, { riderId, name, bikeLabel: label, pillion }) {
+    /** Road crew: find people on the imported member list (name, number and HOG details only). */
+    async searchDirectory(q) {
+      const t = String(q || '').trim().toLowerCase();
+      if (t.length < 2) return [];
+      return db.directory
+        .filter((x) => x.full_name.toLowerCase().includes(t) || x.member_number.toLowerCase().startsWith(t))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB')).slice(0, 15)
+        .map((x) => ({ member_number: x.member_number, full_name: x.full_name, hog_number: x.hog_number || null, hog_expiry: x.hog_expiry || null,
+          rider_id: db.members.find((m) => m.member_number === x.member_number && m.approved)?.id || null }));
+    },
+    async checkIn(rideId, { riderId, memberNumber, name, bikeLabel: label, pillion }) {
+      if (memberNumber) {
+        const dm = db.directory.find((x) => x.member_number === memberNumber);
+        if (!dm) throw new Error('That member number is not on the list');
+        const acct = db.members.find((m) => m.member_number === memberNumber && m.approved);
+        if (db.checkins.some((c) => c.ride_id === rideId && c.role === 'rider' && (c.member_number === memberNumber || (acct && c.rider_id === acct.id)))) return;
+        const parent = {
+          id: uuid(), ride_id: rideId, rider_id: acct?.id || null, member_number: memberNumber, role: 'rider', parent_id: null,
+          display_name: dm.full_name || `Member ${memberNumber}`, bike_label: label || '', odo_start: null, odo_end: null, checked_in_by: ME, checked_in_at: new Date().toISOString(),
+        };
+        db.checkins.push(parent);
+        if (pillion) db.checkins.push({ ...parent, id: uuid(), rider_id: null, member_number: null, role: 'pillion', parent_id: parent.id, display_name: pillion });
+        save();
+        return;
+      }
       if (riderId && db.checkins.some((c) => c.ride_id === rideId && c.rider_id === riderId && c.role === 'rider')) return;
       const parent = {
         id: uuid(), ride_id: rideId, rider_id: riderId || null, role: 'rider', parent_id: null, display_name: name,
@@ -304,9 +340,9 @@ export function createDemoStore() {
           const m = c.rider_id ? member(c.rider_id) : null;
           out.push({
             ride_id: r.id, ride_date: r.ride_date, ride_title: r.title, name: c.display_name, role: c.role,
-            member_id: c.rider_id || null, member_number: m?.member_number || '',
+            member_id: c.rider_id || null, member_number: c.member_number || m?.member_number || '',
             bike_label: parent?.bike_label || '', odo_start: parent?.odo_start ?? null, odo_end: parent?.odo_end ?? null,
-            hog_number: m?.hog_number || '', hog_expiry: m?.hog_expiry || '',
+            hog_number: m?.hog_number || db.directory.find((x) => x.member_number === c.member_number)?.hog_number || '', hog_expiry: m?.hog_expiry || db.directory.find((x) => x.member_number === c.member_number)?.hog_expiry || '',
             rides_with: c.role === 'pillion' ? parent?.display_name || '' : '',
           });
         }

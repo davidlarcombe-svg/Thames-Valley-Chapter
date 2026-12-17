@@ -135,6 +135,7 @@ create table public.checkins (
   ride_id       uuid not null references public.rides (id) on delete cascade,
   rider_id      uuid,
   role          text not null default 'rider' check (role in ('rider', 'pillion')),
+  member_number text check (char_length(member_number) <= 30),  -- set when checked in from the member list (no app account needed)
   parent_id     uuid references public.checkins (id) on delete cascade,
   display_name  text not null check (char_length(display_name) between 1 and 80),
   bike_label    text check (char_length(bike_label) <= 120),
@@ -143,13 +144,14 @@ create table public.checkins (
   checked_in_by uuid default auth.uid(),
   checked_in_at timestamptz not null default now(),
   constraint checkins_role_parent check ((role = 'pillion') = (parent_id is not null)),
-  constraint checkins_pillion_not_member check (role = 'rider' or rider_id is null),
+  constraint checkins_pillion_not_member check (role = 'rider' or (rider_id is null and member_number is null)),
   constraint checkins_odo_order check (odo_start is null or odo_end is null or odo_end >= odo_start),
   constraint checkins_rider_id_fkey         foreign key (rider_id)      references public.profiles (id) on delete set null,
   constraint checkins_checked_in_by_fkey    foreign key (checked_in_by) references public.profiles (id) on delete set null
 );
 create index checkins_ride_idx on public.checkins (ride_id);
 create unique index checkins_one_per_member on public.checkins (ride_id, rider_id) where rider_id is not null;
+create unique index checkins_one_per_number on public.checkins (ride_id, member_number) where member_number is not null;
 create unique index checkins_one_pillion_per_rider on public.checkins (parent_id) where parent_id is not null;
 
 
@@ -391,6 +393,85 @@ end;
 $$;
 revoke execute on function public.import_directory(jsonb) from public, anon;
 grant  execute on function public.import_directory(jsonb) to authenticated;
+
+
+-- ---------------------------------------------------------------------------
+-- Road captain tools: find a member on the imported list and check them in.
+-- Riders do not need an account. Road crew (and only road crew) can search; they see the
+-- minimum: name, member number and HOG number/expiry. Mobile numbers appear only on the
+-- rider card of someone who is actually checked in to that ride.
+-- ---------------------------------------------------------------------------
+create function public.search_directory(p_q text)
+returns table (member_number text, full_name text, hog_number text, hog_expiry date, rider_id uuid)
+language plpgsql stable security definer set search_path = ''
+as $$
+declare q text := trim(coalesce(p_q, ''));
+begin
+  if not public.is_staff() then raise exception 'Only road captains and the club manager can search the member list' using errcode = '42501'; end if;
+  if char_length(q) < 2 or char_length(q) > 60 then return; end if;
+  q := replace(replace(replace(q, '\', '\\'), '%', '\%'), '_', '\_');
+  return query
+    select d.member_number, d.full_name, d.hog_number, d.hog_expiry, d.claimed_by
+      from public.member_directory d
+     where d.full_name ilike '%' || q || '%' or d.member_number ilike q || '%'
+     order by d.full_name, d.member_number
+     limit 15;
+end;
+$$;
+
+create function public.checkin_from_directory(p_ride uuid, p_number text, p_bike text default null, p_pillion text default null)
+returns uuid
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  d   public.member_directory%rowtype;
+  r   public.rides%rowtype;
+  cid uuid;
+  pn  text := nullif(left(trim(coalesce(p_pillion, '')), 80), '');
+  bk  text := nullif(left(trim(coalesce(p_bike, '')), 120), '');
+begin
+  if not public.is_staff() then raise exception 'Only road captains and the club manager can check people in' using errcode = '42501'; end if;
+  select * into r from public.rides where id = p_ride;
+  if not found then raise exception 'Ride not found'; end if;
+  if r.register_closed and not public.is_manager() then raise exception 'This register is closed'; end if;
+  select * into d from public.member_directory where member_number = trim(coalesce(p_number, ''));
+  if not found then raise exception 'That member number is not on the list'; end if;
+
+  -- already here (checked in by number, or via their own app account)? then do nothing
+  select c.id into cid from public.checkins c
+   where c.ride_id = p_ride and c.role = 'rider'
+     and (c.member_number = d.member_number or (d.claimed_by is not null and c.rider_id = d.claimed_by))
+   limit 1;
+  if cid is not null then return cid; end if;
+
+  insert into public.checkins (ride_id, rider_id, member_number, display_name, bike_label)
+  values (p_ride, d.claimed_by, d.member_number, coalesce(nullif(d.full_name, ''), 'Member ' || d.member_number), bk)
+  returning id into cid;
+  if pn is not null then
+    insert into public.checkins (ride_id, role, parent_id, display_name, bike_label) values (p_ride, 'pillion', cid, pn, bk);
+  end if;
+  return cid;
+end;
+$$;
+
+-- mobile and HOG details for people checked in to one ride by member number (for the rider card)
+create function public.register_directory_info(p_ride uuid)
+returns table (member_number text, mobile text, hog_number text, hog_expiry date)
+language plpgsql stable security definer set search_path = ''
+as $$
+begin
+  if not public.is_staff() then raise exception 'Only road captains and the club manager can do that' using errcode = '42501'; end if;
+  return query
+    select d.member_number, d.mobile, d.hog_number, d.hog_expiry
+      from public.member_directory d
+     where d.member_number in (select c.member_number from public.checkins c where c.ride_id = p_ride and c.member_number is not null);
+end;
+$$;
+
+revoke execute on function public.search_directory(text), public.checkin_from_directory(uuid, text, text, text),
+                           public.register_directory_info(uuid) from public, anon;
+grant  execute on function public.search_directory(text), public.checkin_from_directory(uuid, text, text, text),
+                           public.register_directory_info(uuid) to authenticated;
 
 
 -- ---------------------------------------------------------------------------

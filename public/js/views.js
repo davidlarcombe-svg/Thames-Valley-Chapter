@@ -268,7 +268,7 @@ export function checkinIndexView({ rides }) {
     ${usable.length ? '' : html`<p class="empty">No rides in the last or next two weeks.</p>`}`;
 }
 
-export function registerView({ me, reg, members, memberBikes }, ui) {
+export function registerView({ me, reg }, ui) {
   const { ride, rows, counts, closed } = reg;
   const canEdit = !closed || isManager(me.role);
   const pct = counts.signedUp ? Math.round((counts.checkedSigned / counts.signedUp) * 100) : 0;
@@ -276,7 +276,8 @@ export function registerView({ me, reg, members, memberBikes }, ui) {
     <li class="reg-row ${r.checkin ? 'is-in' : ''}" data-search="${`${r.name} ${r.road_name} ${r.bike_label} ${r.pillion?.name || ''}`.toLowerCase()}">
       <div class="reg-main">
         <p class="reg-name">${r.name}${r.road_name ? html` <span class="muted">“${r.road_name}”</span>` : ''}
-          ${!r.signed_up ? html`<span class="badge">${r.guest ? 'Guest' : 'Walk-up'}</span>` : ''}</p>
+          ${!r.signed_up && (r.guest || counts.signedUp) ? html`<span class="badge">${r.guest ? 'Guest' : 'Walk-up'}</span>` : ''}</p>
+        ${r.member_number ? html`<p class="muted reg-num">Member ${r.member_number}</p>` : ''}
         <p class="reg-bike">${r.bike_label ? html`<span class="plate-text">${r.bike_label}</span>` : html`<span class="muted">No bike listed</span>`}</p>
         ${r.pillion ? html`<p class="reg-pillion">${icon.pillion} Pillion: <strong>${r.pillion.name}</strong>${r.pillion.checked ? '' : html` <span class="muted">(planned)</span>`}</p>` : ''}
         ${r.checkin ? html`
@@ -306,8 +307,8 @@ export function registerView({ me, reg, members, memberBikes }, ui) {
 
     <section class="card progress" aria-label="Progress">
       <p class="big"><b>${counts.people}</b> <span>on the ride</span></p>
-      <p class="muted">${plural(counts.checked, 'rider', 'riders')}${counts.pillions ? ` + ${plural(counts.pillions, 'pillion', 'pillions')}` : ''} · ${counts.checkedSigned} of ${counts.signedUp} signed up${counts.walkUps ? ` · ${plural(counts.walkUps, 'walk-up', 'walk-ups')}` : ''}</p>
-      <div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
+      <p class="muted">${plural(counts.checked, 'rider', 'riders')}${counts.pillions ? ` + ${plural(counts.pillions, 'pillion', 'pillions')}` : ''}${counts.signedUp ? ` · ${counts.checkedSigned} of ${counts.signedUp} signed up${counts.walkUps ? ` · ${plural(counts.walkUps, 'walk-up', 'walk-ups')}` : ''}` : ''}</p>
+      ${counts.signedUp ? html`<div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div>` : ''}
     </section>
 
     ${closed ? html`<div class="notice" role="status">This register is closed.${isManager(me.role) ? ' As manager you can still make changes or reopen it.' : ' Ask the club manager if something needs correcting.'}</div>` : ''}
@@ -318,15 +319,15 @@ export function registerView({ me, reg, members, memberBikes }, ui) {
     </div>
 
     ${rows.length ? html`<ul class="reg-list" id="reg-list">${rows.map(row)}</ul><p class="empty" id="reg-none" hidden>No match.</p>`
-      : html`<p class="empty">Nobody has signed up yet. Use “Walk-up rider” to add people as they arrive.</p>`}
+      : html`<p class="empty">Nobody is on the register yet. Tap “Add rider” and search the member list as people arrive.</p>`}
 
     <div class="actionbar two">
-      <button class="btn outline" type="button" data-action="walkup-open" ${attr(!canEdit, 'disabled')}>+ Walk-up rider</button>
+      <button class="btn outline" type="button" data-action="walkup-open" ${attr(!canEdit, 'disabled')}>+ Add rider</button>
       ${closed
         ? (isManager(me.role) ? html`<button class="btn primary" type="button" data-action="register-toggle" data-id="${ride.id}" data-closed="1">Reopen register</button>` : '')
         : html`<button class="btn primary" type="button" data-action="register-toggle" data-id="${ride.id}">Close register</button>`}
     </div>
-    ${ui.modal?.type === 'walkup' ? walkupModal(ui.modal, members, memberBikes, rows) : ''}
+    ${ui.modal?.type === 'walkup' ? walkupModal(ui.modal) : ''}
     ${ui.modal?.type === 'pillion' ? pillionModal(ui.modal) : ''}
     ${ui.modal?.type === 'odo' ? odoModal(ui.modal) : ''}`;
 }
@@ -358,32 +359,46 @@ function odoModal(m) {
     </form>`);
 }
 
-function walkupModal(m, members, memberBikes, rows) {
-  const done = new Set(rows.filter((r) => r.checkin && r.rider_id).map((r) => r.rider_id));
-  const choices = members.filter((x) => x.approved && !done.has(x.id));
+function walkupModal(m) {
   const tab = (key, label) => html`<button type="button" class="pill ${m.mode === key ? 'on' : ''}" data-action="walkup-mode" data-mode="${key}" aria-pressed="${m.mode === key}">${label}</button>`;
-  return modal('Add a walk-up rider', html`
+  const pick = m.pick;
+  return modal('Add a rider', html`
     <div class="pills" role="group" aria-label="Who is it">${tab('member', 'Club member')}${tab('guest', 'Guest')}</div>
     <form class="stack" data-form="walkup">
       <input type="hidden" name="mode" value="${m.mode}">
-      ${m.mode === 'member' ? html`
-        <div class="field"><label for="wm">Member</label>
-          <select id="wm" name="member" data-change="walkup-member" required>
-            <option value="">Choose a member…</option>
-            ${choices.map((x) => html`<option value="${x.id}" ${attr(x.id === m.memberId, 'selected')}>${x.full_name}${x.road_name ? ` “${x.road_name}”` : ''}</option>`)}
-          </select></div>
-        <div class="field"><label for="wb">Bike</label>
-          <select id="wb" name="bike">
-            ${memberBikes.map((b) => html`<option value="${b.id}">${bikeLabel(b)}</option>`)}
-            <option value="">No bike listed</option>
-          </select></div>
+      ${m.mode === 'member' ? (pick ? html`
+        <input type="hidden" name="number" value="${pick.member_number}">
+        <div class="card pick">
+          <p class="reg-name">${pick.full_name || `Member ${pick.member_number}`}</p>
+          <p class="muted">Member ${pick.member_number}${pick.hog_number ? html` · HOG ${pick.hog_number}${pick.hog_expiry ? html` · expires ${niceDate(pick.hog_expiry)}` : ''}${isExpired(pick.hog_expiry) ? html` <span class="badge danger">Expired</span>` : ''}` : ''}</p>
+          <button class="link" type="button" data-action="dir-unpick">Choose someone else</button>
+        </div>
+        <div class="field"><label for="wb">Bike and number plate <span class="muted">(optional)</span></label><input id="wb" name="bike_text" maxlength="120" placeholder="e.g. Street Glide · WR19 TVC" autocomplete="off"></div>
       ` : html`
+        <div class="field"><label for="dq">Find a member</label>
+          <input id="dq" type="search" placeholder="Name or member number" data-input="dir-search" autocomplete="off" autofocus></div>
+        <div id="dir-results" aria-live="polite"><p class="muted">Type at least two letters.</p></div>
+      `) : html`
         <div class="field"><label for="gn">Name</label><input id="gn" name="name" maxlength="80" required autofocus></div>
         <div class="field"><label for="gb">Bike and number plate</label><input id="gb" name="bike_text" maxlength="120" placeholder="e.g. Triumph Bonneville · AB12 CDE"></div>
       `}
-      <div class="field"><label for="gp">Pillion <span class="muted">(optional)</span></label><input id="gp" name="pillion" maxlength="80" placeholder="Passenger's name" autocomplete="off"></div>
-      <div class="row-actions"><button class="btn primary" type="submit">Check in</button><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>
+      ${m.mode === 'guest' || pick ? html`
+        <div class="field"><label for="gp">Pillion <span class="muted">(optional)</span></label><input id="gp" name="pillion" maxlength="80" placeholder="Passenger's name" autocomplete="off"></div>
+        <div class="row-actions"><button class="btn primary" type="submit">Check in</button><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>`
+        : html`<div class="row-actions"><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>`}
     </form>`);
+}
+
+/** Search results from the member list. `done` is the set of member numbers and account ids already checked in. */
+export function directoryResults(list, q, done) {
+  if (String(q).trim().length < 2) return html`<p class="muted">Type at least two letters.</p>`;
+  if (!list.length) return html`<p class="muted">No match on the member list. If they are a guest, use the Guest tab.</p>`;
+  return html`<ul class="dir-list">${list.map((x) => {
+    const here = done.has(x.member_number) || (x.rider_id && done.has(x.rider_id));
+    return html`<li><button type="button" class="dir-item" data-action="dir-pick" data-number="${x.member_number}" data-name="${x.full_name}" data-hog="${x.hog_number || ''}" data-exp="${x.hog_expiry || ''}" ${attr(here, 'disabled')}>
+      <span class="reg-name">${x.full_name || `Member ${x.member_number}`}</span>
+      <span class="muted">Member ${x.member_number}${x.hog_number ? ` · HOG ${x.hog_number}` : ''}${here ? ' · already here' : ''}</span></button></li>`;
+  })}</ul>`;
 }
 
 // ---------------------------------------------------------------------------

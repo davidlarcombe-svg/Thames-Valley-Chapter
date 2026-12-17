@@ -177,3 +177,11 @@ details.notice ul { margin: 8px 0 0 18px; list-style: disc; }
 details.notice summary { cursor: pointer; min-height: 32px; }
 
 .membership .where dt { width: 64px; }
+
+/* member-list search in the add-rider dialog */
+.dir-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dir-item { width: 100%; text-align: left; display: grid; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #333); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.dir-item:disabled { opacity: .5; cursor: default; }
+.dir-item:not(:disabled):active { background: rgba(255, 255, 255, .06); }
+.card.pick { display: grid; gap: 4px; }
+.reg-num { margin: 0; font-size: .85rem; }

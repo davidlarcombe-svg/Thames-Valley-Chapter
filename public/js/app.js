@@ -63,13 +63,8 @@ async function getPage(r) {
       if (!r.arg) return { active: 'checkin', content: V.checkinIndexView({ rides: await store.listRides() }) };
       const reg = await store.getRegister(r.arg);
       if (!reg) return { active: 'checkin', content: V.messageView('Ride not found', 'That ride is no longer available.') };
-      let members = [];
-      let memberBikes = [];
-      if (ui.modal?.type === 'walkup') {
-        members = await store.listMembers();
-        if (ui.modal.memberId) memberBikes = await store.listMemberBikes(ui.modal.memberId);
-      }
-      return { active: 'checkin', content: V.registerView({ me, reg, members, memberBikes }, ui) };
+      ui.regRows = reg.rows;
+      return { active: 'checkin', content: V.registerView({ me, reg }, ui) };
     }
     case 'garage': {
       const [bikes, stats, rides, members] = await Promise.all([
@@ -195,8 +190,13 @@ const actions = {
     ui.modal = { type: 'odo', id: el.dataset.id, start: el.dataset.start, end: el.dataset.end, who: el.dataset.who };
     return redraw();
   },
-  'walkup-open'() { ui.modal = { type: 'walkup', mode: 'member', memberId: '' }; return redraw(); },
-  'walkup-mode'(el) { ui.modal = { type: 'walkup', mode: el.dataset.mode, memberId: '' }; return redraw(); },
+  'walkup-open'() { ui.modal = { type: 'walkup', mode: 'member', pick: null }; return redraw(); },
+  'walkup-mode'(el) { ui.modal = { type: 'walkup', mode: el.dataset.mode, pick: null }; return redraw(); },
+  'dir-pick'(el) {
+    ui.modal.pick = { member_number: el.dataset.number, full_name: el.dataset.name, hog_number: el.dataset.hog, hog_expiry: el.dataset.exp };
+    return redraw().then(() => document.querySelector('#wb')?.focus());
+  },
+  'dir-unpick'() { ui.modal.pick = null; return redraw(); },
 
   // garage
   'bike-add'() { ui.modal = { type: 'bike', bike: null }; return redraw(); },
@@ -323,13 +323,10 @@ const forms = {
     const id = route().arg;
     let who;
     if (f.get('mode') === 'member') {
-      const memberId = f.get('member');
-      if (!memberId) { toast('Choose a member', true); return; }
-      const sel = document.querySelector('#wm');
-      const name = sel.options[sel.selectedIndex].textContent.replace(/\s*“.*”$/, '').trim();
-      const bsel = document.querySelector('#wb');
-      const bikeText = f.get('bike') ? bsel.options[bsel.selectedIndex].textContent : '';
-      who = { riderId: memberId, name, bikeLabel: bikeText, pillion: String(f.get('pillion') || '').trim() || null };
+      const number = f.get('number');
+      if (!number) { toast('Find and choose a member first', true); return; }
+      const name = ui.modal.pick?.full_name || `Member ${number}`;
+      who = { memberNumber: number, name, bikeLabel: String(f.get('bike_text') || '').trim(), pillion: String(f.get('pillion') || '').trim() || null };
     } else {
       const name = String(f.get('name')).trim();
       if (!name) { toast('Add a name', true); return; }
@@ -387,13 +384,28 @@ document.addEventListener('change', (ev) => {
     ui.import.text = el.value; ui.import.result = null; render();
   } else if (kind === 'role') {
     act(() => store.setRole(el.dataset.id, el.value), 'Role updated');
-  } else if (kind === 'walkup-member') {
-    ui.modal.memberId = el.value;
-    redraw().then(() => { const s = document.querySelector('#wm'); if (s) s.focus(); });
   }
 });
 
+let dirTimer;
+let dirSeq = 0;
 document.addEventListener('input', (ev) => {
+  if (ev.target.dataset?.input === 'dir-search') {
+    const q = ev.target.value;
+    clearTimeout(dirTimer);
+    const seq = ++dirSeq;
+    dirTimer = setTimeout(async () => {
+      const box = document.getElementById('dir-results');
+      if (!box) return;
+      try {
+        const list = q.trim().length >= 2 ? await store.searchDirectory(q) : [];
+        if (seq !== dirSeq) return; // a newer search has started
+        const done = new Set((ui.regRows || []).filter((r) => r.checkin).flatMap((r) => [r.member_number, r.rider_id].filter(Boolean)));
+        box.innerHTML = V.directoryResults(list, q, done).toString();
+      } catch (e) { fail(e); }
+    }, 250);
+    return;
+  }
   if (ev.target.dataset?.input !== 'reg-search') return;
   const q = ev.target.value.trim().toLowerCase();
   let shown = 0;

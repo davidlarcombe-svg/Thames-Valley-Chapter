@@ -92,15 +92,16 @@ export function buildRegister({ signups, checkins, people }) {
   }
   for (const c of riders) {
     if (c.rider_id && seen.has(c.rider_id)) continue;
-    const p = c.rider_id ? people[c.rider_id] || {} : {};
+    const p = c.rider_id ? people[c.rider_id] || {} : (c.member_number ? people['n:' + c.member_number] || {} : {});
     rows.push({
       key: c.id,
+      member_number: c.member_number || '',
       rider_id: c.rider_id || null,
       name: c.display_name,
       road_name: p.road_name || '',
       bike_label: c.bike_label || '',
       signed_up: false,
-      guest: !c.rider_id,
+      guest: !c.rider_id && !c.member_number,
       checkin: c,
       ...extras(p, c, ''),
     });
@@ -134,14 +135,14 @@ export function niceDate(d) {
 
 export const fmtMiles = (n) => (n == null ? '' : `${Number(n).toLocaleString('en-GB')} mi`);
 
-/** Rides and miles per person from listAttendance rows. People are matched by member id, otherwise by name. */
+/** Rides and miles per person from listAttendance rows. People are matched by member number, then member id, otherwise by name. */
 export function summariseAttendance(rows) {
   const by = new Map();
   for (const r of rows) {
-    const key = r.member_id || `name:${String(r.name).trim().toLowerCase()}`;
+    const key = r.member_number ? `no:${r.member_number}` : r.member_id || `name:${String(r.name).trim().toLowerCase()}`;
     let p = by.get(key);
     if (!p) {
-      p = { key, name: r.name, guest: !r.member_id && r.role !== 'pillion', rides: new Set(), miles: 0, asRider: 0, asPillion: 0 };
+      p = { key, name: r.name, guest: !r.member_id && !r.member_number && r.role !== 'pillion', rides: new Set(), miles: 0, asRider: 0, asPillion: 0 };
       by.set(key, p);
     }
     p.rides.add(r.ride_id);

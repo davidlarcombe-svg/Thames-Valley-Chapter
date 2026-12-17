@@ -202,8 +202,9 @@ export function createSupabaseStore(sb) {
       if (!ride) return null;
       const [signups, checkins] = await Promise.all([
         sb.from('signups').select('rider_id, bike_id, pillion_name').eq('ride_id', rideId).then(ok),
-        sb.from('checkins').select('id, rider_id, role, parent_id, display_name, bike_label, odo_start, odo_end').eq('ride_id', rideId).then(ok),
+        sb.from('checkins').select('id, rider_id, member_number, role, parent_id, display_name, bike_label, odo_start, odo_end').eq('ride_id', rideId).then(ok),
       ]);
+      const dirInfo = checkins.some((c) => c.member_number) ? ok(await sb.rpc('register_directory_info', { p_ride: rideId })) : [];
       const riderIds = unique([...signups.map((s) => s.rider_id), ...checkins.map((c) => c.rider_id)]);
       const bikeIds = unique(signups.map((s) => s.bike_id));
       const [profiles, privates, memberships, bikes] = await Promise.all([
@@ -215,6 +216,7 @@ export function createSupabaseStore(sb) {
       // road captains get name, mobile and HOG details only. Emergency contacts are not requested here.
       const people = {};
       [...profiles, ...privates, ...memberships].forEach((p) => { people[p.id] = { ...people[p.id], ...p }; });
+      dirInfo.forEach((d) => { people['n:' + d.member_number] = { phone: d.mobile, hog_number: d.hog_number, hog_expiry: d.hog_expiry }; });
       const bikeById = Object.fromEntries(bikes.map((b) => [b.id, b]));
       const rows = buildRegister({
         signups: signups.map((s) => ({ rider_id: s.rider_id, bike_label: bikeLabel(bikeById[s.bike_id]), pillion_name: s.pillion_name || '' })),
@@ -222,7 +224,17 @@ export function createSupabaseStore(sb) {
       });
       return { ride, closed: ride.register_closed, rows, counts: registerCounts(rows) };
     },
-    async checkIn(rideId, { riderId, name, bikeLabel: label, pillion }) {
+    /** Road crew: find people on the imported member list (name, number and HOG details only). */
+    async searchDirectory(q) {
+      const text = String(q || '').trim();
+      if (text.length < 2) return [];
+      return ok(await sb.rpc('search_directory', { p_q: text }));
+    },
+    async checkIn(rideId, { riderId, memberNumber, name, bikeLabel: label, pillion }) {
+      if (memberNumber) {
+        ok(await sb.rpc('checkin_from_directory', { p_ride: rideId, p_number: memberNumber, p_bike: orNull(label), p_pillion: orNull(pillion) }));
+        return;
+      }
       const { data, error } = await sb.from('checkins').insert({
         ride_id: rideId, rider_id: riderId || null, display_name: name, bike_label: orNull(label),
       }).select('id').single();
@@ -267,7 +279,7 @@ export function createSupabaseStore(sb) {
         const ids = rides.slice(i, i + 40).map((r) => r.id);
         for (let from0 = 0; ; from0 += 1000) {
           const page = ok(await sb.from('checkins')
-            .select('id, ride_id, rider_id, role, parent_id, display_name, bike_label, odo_start, odo_end')
+            .select('id, ride_id, rider_id, member_number, role, parent_id, display_name, bike_label, odo_start, odo_end')
             .in('ride_id', ids).order('id').range(from0, from0 + 999));
           rows.push(...page);
           if (page.length < 1000) break;
@@ -278,14 +290,19 @@ export function createSupabaseStore(sb) {
         ? ok(await sb.from('memberships').select('id, member_number, hog_number, hog_expiry').in('id', memberIds))
         : [];
       const memb = Object.fromEntries(ms.map((m) => [m.id, m]));
+      // people checked in by member number (no app account): their HOG details come from the member list (manager only)
+      const numbers = unique(rows.filter((c) => c.member_number && !(c.rider_id && memb[c.rider_id])).map((c) => c.member_number));
+      const dir = numbers.length
+        ? Object.fromEntries(ok(await sb.from('member_directory').select('member_number, hog_number, hog_expiry').in('member_number', numbers)).map((d) => [d.member_number, d]))
+        : {};
       const byId = Object.fromEntries(rows.map((c) => [c.id, c]));
       return rows.map((c) => {
         const parent = c.role === 'pillion' ? byId[c.parent_id] : c;
-        const m = c.rider_id ? memb[c.rider_id] || {} : {};
+        const m = (c.rider_id && memb[c.rider_id]) || dir[c.member_number] || {};
         const r = rideById[c.ride_id];
         return {
           ride_id: c.ride_id, ride_date: r.ride_date, ride_title: r.title, name: c.display_name, role: c.role,
-          member_id: c.rider_id || null, member_number: m.member_number || '',
+          member_id: c.rider_id || null, member_number: c.member_number || m.member_number || '',
           bike_label: parent?.bike_label || '', odo_start: parent?.odo_start ?? null, odo_end: parent?.odo_end ?? null,
           hog_number: m.hog_number || '', hog_expiry: m.hog_expiry || '',
           rides_with: c.role === 'pillion' ? parent?.display_name || '' : '',
