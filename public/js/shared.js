@@ -1,5 +1,12 @@
 // Small helpers shared by the app and both data stores (no browser-only code in here).
 
+/**
+ * Rider accounts (sign up for rides, a garage of bikes, membership claim) are switched OFF in this phase.
+ * Road crew sign in; everyone else sees the public list of upcoming rides.
+ * To switch them on later set RIDER_FEATURES: true in config.js and run the grant at the end of supabase/schema.sql.
+ */
+export const RIDER_FEATURES = typeof window !== 'undefined' && window.APP_CONFIG?.RIDER_FEATURES === true;
+
 export const ROLE_LABEL = { rider: 'Rider', captain: 'Road captain', manager: 'Club manager' };
 export const isStaff = (role) => role === 'captain' || role === 'manager';
 export const isManager = (role) => role === 'manager';

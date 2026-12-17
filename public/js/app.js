@@ -1,6 +1,6 @@
 // App shell: routing, event handling and rendering. Screens live in views.js, data in the stores.
 import { createStore } from './store.js';
-import { isStaff, isManager, todayStr, cleanReg, summariseAttendance } from './shared.js';
+import { RIDER_FEATURES, isStaff, isManager, todayStr, cleanReg, summariseAttendance } from './shared.js';
 import { parseCsv, buildMembers, toCsv } from './csv.js';
 import { html } from './ui.js';
 import * as V from './views.js';
@@ -117,6 +117,11 @@ async function render() {
     if (token !== renderToken) return;
     if (!me.approved) {
       $app.innerHTML = V.pendingView({ me, error: ui.claimError });
+      return;
+    }
+    if (!RIDER_FEATURES && me.role === 'rider') {
+      $app.innerHTML = V.authShell(html`<h1 class="title">Road crew only</h1><p class="muted">This app is for road captains and the club manager at the moment. You can see the upcoming rides on the home page without signing in.</p>
+        <div class="row-actions"><a class="btn outline" href="#/public">See upcoming rides</a><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>`);
       return;
     }
     const r = route();

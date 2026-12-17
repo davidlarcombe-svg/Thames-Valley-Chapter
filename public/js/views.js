@@ -1,6 +1,6 @@
 // Every screen is a plain function that turns data into HTML. No data fetching in here.
 import { html, raw, icon, dateParts, longDate, shortDate } from './ui.js';
-import { ROLE_LABEL, isStaff, isManager, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance } from './shared.js';
+import { RIDER_FEATURES, ROLE_LABEL, isStaff, isManager, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance } from './shared.js';
 
 const mapsLink = (place) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
 const telHref = (n) => `tel:${String(n || '').replace(/[^\d+]/g, '')}`;
@@ -16,7 +16,7 @@ export function page({ me, active, mode, pending = 0 }, content, modal = '') {
     ['rides', '#/', 'Rides', icon.rides],
     isStaff(me.role) && ['checkin', '#/checkin', 'Check-in', icon.checkin],
     isManager(me.role) && ['new', '#/new', 'New ride', icon.plus],
-    ['garage', '#/garage', 'Garage', icon.garage],
+    ['garage', '#/garage', RIDER_FEATURES ? 'Garage' : 'Account', icon.garage],
   ].filter(Boolean);
   return html`
     ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device</div>` : ''}
@@ -74,7 +74,7 @@ export function publicRidesView({ rides }) {
   };
   return authShell(html`
     <h1 class="title">Upcoming rides</h1>
-    <p class="muted">Open to everyone. No sign-up needed to see what is coming up.</p>
+    <p class="muted">Open to everyone. No sign-in needed.</p>
     ${rides.length ? html`<div class="stack">${rides.map(card)}</div>` : html`<p class="empty">No rides are listed at the moment. Check back soon.</p>`}
     <div class="card pub-signin">
       <p><strong>Road captain or club manager?</strong></p>
@@ -86,7 +86,7 @@ export function signInView({ step, email, name, error }) {
   return authShell(html`
     <p><button class="link" type="button" data-action="hide-signin">← Upcoming rides</button></p>
     <h1 class="title">Sign in</h1>
-    <p class="muted">For road captains, the club manager and members with an account. No password to remember.</p>
+    <p class="muted">For road captains and the club manager. No password to remember.</p>
     ${error ? html`<div class="notice danger" role="alert">${error}</div>` : ''}
     ${step === 'code' ? html`
       <div class="notice" role="status">We've emailed <strong>${email}</strong>. Tap the link in the email, or type the 6-digit code from it below.</div>
@@ -108,6 +108,15 @@ export function signInView({ step, email, name, error }) {
 }
 
 export function pendingView({ me, error }) {
+  if (!RIDER_FEATURES) {
+    return authShell(html`
+      <h1 class="title">Thanks, ${me.full_name.split(' ')[0] || 'there'}</h1>
+      <div class="notice" role="status">This app is for the club's road captains and manager at the moment. Your account is waiting for the club manager to approve it. Riders can see the upcoming rides on the home page without signing in.</div>
+      <div class="row-actions">
+        <button class="btn outline" type="button" data-action="refresh">Check again</button>
+        <button class="btn ghost" type="button" data-action="signout">Sign out</button>
+      </div>`);
+  }
   return authShell(html`
     <h1 class="title">Welcome, ${me.full_name.split(' ')[0] || 'rider'}</h1>
     <p class="muted">One more step: link your club membership so we know it's you.</p>
@@ -153,12 +162,12 @@ function rideCard(r, today) {
           </dl>
         </div>
       </div>
-      <div class="ride-foot">
+      ${RIDER_FEATURES ? html`<div class="ride-foot">
         <span class="muted">${plural(r.going_count, 'rider', 'riders')} ${past ? 'went' : 'going'}</span>
         ${cancelled || past ? '' : going
           ? html`<button class="btn outline" type="button" data-action="toggle-going" data-id="${r.id}" data-going="1">${icon.tick} You're going</button>`
           : html`<button class="btn primary" type="button" data-action="toggle-going" data-id="${r.id}">I'm going</button>`}
-      </div>
+      </div>` : ''}
     </article>`;
 }
 
@@ -179,7 +188,7 @@ export function ridesView({ rides }, ui) {
   const tab = (key, label) => html`<button type="button" class="pill ${ui.tab === key ? 'on' : ''}" data-action="tab" data-tab="${key}" aria-pressed="${ui.tab === key}">${label}</button>`;
   return html`
     <h1 class="title">Rides</h1>
-    <div class="pills" role="group" aria-label="Show">${tab('upcoming', 'Upcoming')}${tab('going', "I'm going")}${tab('past', 'Past')}</div>
+    <div class="pills" role="group" aria-label="Show">${tab('upcoming', 'Upcoming')}${RIDER_FEATURES ? tab('going', "I'm going") : ''}${tab('past', 'Past')}</div>
     <div class="stack">
       ${list.length ? list.map((r) => rideCard(r, today)) : html`<p class="empty">${empty}</p>`}
     </div>`;
@@ -226,7 +235,7 @@ export function rideView({ me, ride, going, bikes }) {
 
     ${ride.notes ? html`<section class="card note"><h2 class="label accent">Ride notes</h2><p class="pre">${ride.notes}</p></section>` : ''}
 
-    ${open ? html`
+    ${open && RIDER_FEATURES ? html`
       <section class="stack">
       <div class="field">
         <label for="bike">Which bike are you bringing?</label>
@@ -243,12 +252,12 @@ export function rideView({ me, ride, going, bikes }) {
       </div>
       </section>` : ''}
 
-    <section>
+    ${RIDER_FEATURES ? html`<section>
       <div class="split"><h2 class="h2">Who's going</h2><span class="muted">${plural(going.length, 'rider', 'riders')}</span></div>
       ${going.length
         ? html`<ul class="chips">${going.map((p) => html`<li class="chip ${p.is_me ? 'me' : ''}">${p.is_me ? 'You' : p.name}${p.road_name && !p.is_me ? html` <span class="muted">“${p.road_name}”</span>` : ''}</li>`)}</ul>`
         : html`<p class="empty">Nobody yet. Be the first.</p>`}
-    </section>
+    </section>` : ''}
 
     ${isStaff(me.role) ? html`
       <section class="card staff">
@@ -457,10 +466,10 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
   return html`
     <div class="profile-head">
       <div class="avatar big" aria-hidden="true">${initials(me.full_name)}</div>
-      <div><h1 class="title tight">${me.full_name || 'Your garage'}</h1>
+      <div><h1 class="title tight">${me.full_name || (RIDER_FEATURES ? 'Your garage' : 'Your account')}</h1>
         <p class="muted">${ROLE_LABEL[me.role]}${me.road_name ? ` · “${me.road_name}”` : ''}</p></div>
     </div>
-    <div class="stats">
+    ${RIDER_FEATURES ? html`<div class="stats">
       <div class="card stat"><b>${stats.attended}</b><span>Rides this year</span></div>
       <div class="card stat"><b>${signedUp}</b><span>Signed up</span></div>
       <div class="card stat"><b>${bikes.length}</b><span>${bikes.length === 1 ? 'Bike' : 'Bikes'}</span></div>
@@ -493,11 +502,11 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
       <div class="field"><label for="ep">Emergency contact number</label><input id="ep" name="emergency_phone" value="${me.emergency_phone || ''}" maxlength="30" inputmode="tel"></div>
       <p class="muted small">Road captains can see your mobile number and HOG details on the day. Only you and the club manager can see your emergency contact.</p>
       <button class="btn primary" type="submit">Save details</button>
-    </form>
+    </form>` : ''}
 
     ${isManager(me.role) ? html`
       <h2 class="h2">Club manager</h2>
-      <a class="card link-card" href="#/members"><div><p class="ride-title">Members</p><p class="muted">Approve sign-ups and choose road captains</p></div>
+      <a class="card link-card" href="#/members"><div><p class="ride-title">Members</p><p class="muted">Approve road crew and choose road captains</p></div>
         ${pending ? html`<span class="badge accent">${pending} waiting</span>` : ''}</a>
       <a class="card link-card" href="#/reports"><div><p class="ride-title">Attendance report</p><p class="muted">Everyone on every ride, rides and miles, CSV download</p></div></a>
       <a class="card link-card" href="#/import"><div><p class="ride-title">Import members</p><p class="muted">Upload the Membermojo list (HOG numbers, member numbers)</p></div></a>` : ''}
@@ -506,7 +515,7 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
       <h2 class="h2">Demo controls</h2>
       <div class="card stack">
         <p class="muted">See the app as each kind of person:</p>
-        <div class="pills" role="group" aria-label="View the app as">${roleBtn('rider')}${roleBtn('captain')}${roleBtn('manager')}</div>
+        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? roleBtn('rider') : ''}${roleBtn('captain')}${roleBtn('manager')}</div>
         <button class="btn outline" type="button" data-action="demo-reset">Reset sample data</button>
       </div>` : html`
       <div class="row-actions"><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>

@@ -35,6 +35,8 @@ Road captains see a rider's **name, mobile number and HOG number and expiry**. E
 
 ## Road crew only (no rider accounts)
 
+Rider accounts are switched off in this phase (`RIDER_FEATURES: false` in `public/config.js`, and the `claim_membership` permission is revoked at the end of `supabase/schema.sql`). Riders see the public list of upcoming rides only. To switch them on later, set the flag to `true` and run the `grant` shown at the end of the schema.
+
 Riders do not have to sign in. A road captain taps **Add rider**, types two letters of a name or a member number, and picks the person from the imported Membermojo list. The list shows name, member number and HOG number/expiry only (no mobile or email). The mobile appears on the rider card once the person is checked in to that ride. Check-ins are stored against the member number, so reports stay accurate. If the same person later signs up for an account, they are matched by member number and never counted twice. Guests who are not on the list are added by name.
 
 ## Who can do what

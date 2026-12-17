@@ -4,4 +4,6 @@ window.APP_CONFIG = {
   CLUB_NAME: 'Thames Valley Chapter',
   SUPABASE_URL: '',
   SUPABASE_ANON_KEY: '',
+  // Rider accounts (sign up for rides, garage of bikes) are off in this phase. See js/shared.js.
+  RIDER_FEATURES: false,
 };

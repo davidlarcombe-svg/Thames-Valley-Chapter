@@ -1,6 +1,6 @@
 // Demo data store: everything lives in this browser (localStorage), nothing is sent anywhere.
 // It lets the site be shown to people before the real database is connected.
-import { todayStr, addDays, bikeLabel, buildRegister, registerCounts, orNull } from './shared.js';
+import { RIDER_FEATURES, todayStr, addDays, bikeLabel, buildRegister, registerCounts, orNull } from './shared.js';
 
 const KEY = 'tvc-demo-v3';
 const ME = 'm-me';
@@ -23,7 +23,7 @@ function seed() {
     };
   };
   const members = [
-    person(ME, 'Jamie Walker', 'Wolfie', 'rider', { en: 'Emma Walker', pas: 'Emma Walker' }),
+    person(ME, 'Jamie Walker', 'Wolfie', RIDER_FEATURES ? 'rider' : 'captain', { en: 'Emma Walker', pas: 'Emma Walker' }),
     person('m-mark', 'Mark Taylor', 'Tails', 'captain', { en: 'Julie Taylor' }),
     person('m-sarah', 'Sarah Khan', 'Sparks', 'captain', { en: 'Imran Khan' }),
     person('m-chris', 'Chris Palmer', 'Boss', 'manager', { en: 'Helen Palmer' }),

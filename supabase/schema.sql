@@ -635,3 +635,12 @@ as $$
 $$;
 revoke execute on function public.public_rides() from public;
 grant  execute on function public.public_rides() to anon, authenticated;
+
+
+-- ---------------------------------------------------------------------------
+-- Rider accounts are SWITCHED OFF in this phase: nobody can link a membership by number.
+-- Road crew are approved by the club manager. To switch rider sign-in on later, run:
+--   grant execute on function public.claim_membership(text) to authenticated;
+-- and set RIDER_FEATURES: true in public/config.js.
+-- ---------------------------------------------------------------------------
+revoke execute on function public.claim_membership(text) from authenticated;
