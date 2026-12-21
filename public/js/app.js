@@ -1,7 +1,11 @@
 // App shell: routing, event handling and rendering. Screens live in views.js, data in the stores.
 import { createStore } from './store.js';
-import { RIDER_FEATURES, isStaff, isManager, todayStr, cleanReg, summariseAttendance } from './shared.js';
-import { parseCsv, buildMembers, toCsv } from './csv.js';
+import {
+  RIDER_FEATURES, isStaff, isManager, canSetLevels, todayStr, addDays, cleanReg, summariseAttendance, recentRounds, parseMiles,
+} from './shared.js';
+import { parseCsv, buildMembers, buildRides, RIDES_TEMPLATE, toCsv } from './csv.js';
+import { buildXlsx } from './xlsx.js';
+import { shrinkPhoto } from './image.js';
 import { html } from './ui.js';
 import * as V from './views.js';
 
@@ -11,9 +15,11 @@ const $toast = document.getElementById('toast');
 let store;
 let me = null;
 let session = null;
+const thisYear = new Date().getFullYear();
 const ui = {
   tab: 'upcoming', modal: null, signin: { step: 'email', email: '', name: '', error: '' },
-  claimError: '', report: { from: `${new Date().getFullYear()}-01-01`, to: todayStr() }, import: { text: '', result: null },
+  claimError: '', report: { from: `${thisYear}-01-01`, to: todayStr() }, import: { text: '', result: null, numberFrom: 'auto' },
+  summary: { from: `${thisYear}-01-01`, to: todayStr() }, odo: { round: '', filter: 'all' }, rides: { text: '', result: null }, regFilter: 'all',
 };
 let renderToken = 0;
 let toastTimer;
@@ -32,7 +38,7 @@ async function act(fn, okText) {
     await fn();
     if (okText) toast(okText);
   } catch (e) { fail(e); }
-  await render();
+  await redraw();
 }
 
 // ---------------------------------------------------------------------------
@@ -44,6 +50,8 @@ function route() {
   const [name, arg] = h.slice(2).split('?')[0].split('/');
   return { name: name || 'rides', arg: arg || null };
 }
+
+const notAvailable = (text) => ({ active: 'rides', content: V.messageView('Not available', text) });
 
 async function getPage(r) {
   const staff = isStaff(me.role);
@@ -59,7 +67,7 @@ async function getPage(r) {
       return { active: 'rides', content: V.rideView({ me, ride: data.ride, going: data.going, bikes }) };
     }
     case 'checkin': {
-      if (!staff) return { active: 'rides', content: V.messageView('Not available', 'Check-in is for road captains and the club manager.') };
+      if (!staff) return notAvailable('Check-in is for road captains and the club manager.');
       if (!r.arg) return { active: 'checkin', content: V.checkinIndexView({ rides: await store.listRides() }) };
       const reg = await store.getRegister(r.arg);
       if (!reg) return { active: 'checkin', content: V.messageView('Ride not found', 'That ride is no longer available.') };
@@ -70,30 +78,57 @@ async function getPage(r) {
       const [bikes, stats, rides, members] = await Promise.all([
         store.listBikes(), store.myStats(), store.listRides(), manager ? store.listMembers() : [],
       ]);
-      const signedUp = rides.filter((x) => x.ride_date >= todayStr() && x.my_signup && x.status !== 'cancelled').length;
+      const signedUp = rides.filter((x) => x.ride_date >= todayStr() && x.my_signup?.status === 'going' && x.status !== 'cancelled').length;
       const pending = members.filter((m) => !m.approved).length;
       return { active: 'garage', content: V.garageView({ me, bikes, stats, signedUp, pending, mode: store.mode }, ui) };
     }
     case 'new':
     case 'edit': {
-      if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can post rides.') };
+      if (!manager) return notAvailable('Only the club manager can post rides.');
       const [members, data] = await Promise.all([store.listMembers(), r.name === 'edit' ? store.getRide(r.arg) : null]);
       if (r.name === 'edit' && !data) return { active: 'rides', content: V.messageView('Ride not found', 'It may have been removed.') };
       return { active: 'new', content: V.rideFormView({ ride: data?.ride, members }) };
     }
+    case 'summary': {
+      if (!manager) return notAvailable('Only the club manager can see ride summaries.');
+      if (r.arg) {
+        const reg = await store.getRegister(r.arg);
+        if (!reg) return { active: 'garage', content: V.messageView('Ride not found', 'That ride is no longer available.', false) };
+        const day = reg.ride.ride_date;
+        const summary = (await store.rideSummaries(day, day)).find((x) => x.ride_id === r.arg);
+        return { active: 'garage', content: V.rideSummaryView({ reg, summary }) };
+      }
+      const rows = await store.rideSummaries(ui.summary.from, ui.summary.to);
+      return { active: 'garage', content: V.summaryView({ rows, from: ui.summary.from, to: ui.summary.to, incidentCount: rows.reduce((n, x) => n + Number(x.incidents || 0), 0) }) };
+    }
+    case 'odometer': {
+      if (!manager) return notAvailable('Only the club manager can see the odometer round.');
+      const rounds = recentRounds(6);
+      const round = rounds.find((x) => x.from === ui.odo.round) || rounds[0];
+      ui.odo.round = round.from;
+      const report = await store.odometerReport(round.from, round.to);
+      ui.odo.last = { report, round };
+      return { active: 'garage', content: V.odometerView({ report, round, rounds, filter: ui.odo.filter }) };
+    }
     case 'reports': {
-      if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can see reports.') };
+      if (!manager) return notAvailable('Only the club manager can see reports.');
       const rows = await store.listAttendance(ui.report.from, ui.report.to);
       return { active: 'garage', content: V.reportsView({ rows, from: ui.report.from, to: ui.report.to }) };
     }
     case 'import': {
-      if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can import members.') };
-      const parsed = ui.import.text.trim() ? buildMembers(parseCsv(ui.import.text)) : null;
+      if (!manager) return notAvailable('Only the club manager can import members.');
+      const parsed = ui.import.text.trim() ? buildMembers(parseCsv(ui.import.text), { numberFrom: ui.import.numberFrom }) : null;
       ui.import.parsed = parsed;
-      return { active: 'garage', content: V.importView({ parsed, text: ui.import.text, result: ui.import.result }) };
+      return { active: 'garage', content: V.importView({ parsed: parsed ? { ...parsed, numberFrom: ui.import.numberFrom } : { numberFrom: ui.import.numberFrom }, text: ui.import.text, result: ui.import.result }) };
+    }
+    case 'import-rides': {
+      if (!manager) return notAvailable('Only the club manager can import rides.');
+      const parsed = ui.rides.text.trim() ? buildRides(parseCsv(ui.rides.text)) : null;
+      ui.rides.parsed = parsed;
+      return { active: 'garage', content: V.importRidesView({ parsed, text: ui.rides.text, result: ui.rides.result, template: 'Ride,Date,Meeting place,Meeting time,Finish place,Miles' }) };
     }
     case 'members': {
-      if (!manager) return { active: 'rides', content: V.messageView('Not available', 'Only the club manager can manage members.') };
+      if (!canSetLevels(me)) return notAvailable('Only the club manager and committee can manage members.');
       return { active: 'garage', content: V.membersView({ me, members: await store.listMembers() }) };
     }
     default:
@@ -131,6 +166,8 @@ async function render() {
     $app.innerHTML = V.page({ me, active: pg.active, mode: store.mode, pending }, pg.content);
     document.title = 'Thames Valley Chapter';
     if (ui.keepScroll) { window.scrollTo(0, scroll); ui.keepScroll = false; }
+    applyRegFilter();
+    applyOdoFilter();
     const focus = $app.querySelector('[autofocus]');
     if (focus) focus.focus();
   } catch (e) {
@@ -141,8 +178,10 @@ async function render() {
       ${store.mode === 'supabase' ? html`<button class="btn ghost" type="button" data-action="signout">Sign out</button>` : ''}</main>`;
   }
 }
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+
+/** Saves a file for the person: text (CSV) or bytes (Excel). */
+function download(name, data, type = 'text/csv;charset=utf-8') {
+  const url = URL.createObjectURL(new Blob([data], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name.replace(/[^\w .-]+/g, '');
@@ -151,7 +190,96 @@ function download(name, text) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const redraw = () => { ui.keepScroll = true; return render(); };
+
+/** Search box and filter pills on the register: shows or hides rows without redrawing. */
+function applyRegFilter() {
+  const list = document.getElementById('reg-list');
+  if (!list) return;
+  const q = (document.getElementById('rsearch')?.value || '').trim().toLowerCase();
+  const f = ui.regFilter || 'all';
+  let shown = 0;
+  list.querySelectorAll('.reg-row').forEach((row) => {
+    const hit = (!q || row.dataset.search.includes(q)) && (f === 'all' || row.dataset.state === f);
+    row.hidden = !hit;
+    if (hit) shown += 1;
+  });
+  const none = document.getElementById('reg-none');
+  if (none) none.hidden = shown > 0;
+  document.querySelectorAll('[data-action="reg-filter"]').forEach((b) => {
+    const on = b.dataset.filter === f;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+function applyOdoFilter() {
+  const list = document.getElementById('odo-list');
+  if (!list) return;
+  const f = ui.odo.filter || 'all';
+  list.querySelectorAll('.odo-row').forEach((row) => { row.hidden = !(f === 'all' || row.dataset.state === f); });
+  document.querySelectorAll('[data-action="odo-filter"]').forEach((b) => {
+    const on = b.dataset.filter === f;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Spreadsheets
+// ---------------------------------------------------------------------------
+async function masterWorkbook(from, to) {
+  const [rides, people, incidents] = await Promise.all([store.rideSummaries(from, to), store.listAttendance(from, to), store.listIncidents(from, to)]);
+  const yn = (b) => (b ? 'Yes' : 'No');
+  return buildXlsx([
+    {
+      name: 'Rides',
+      columns: [
+        { header: 'Date', type: 'date', width: 12 }, { header: 'Ride', width: 34 }, { header: 'Status', width: 11 }, { header: 'Road captain', width: 20 },
+        { header: 'Distance (miles)', type: 'number', width: 15 }, { header: 'Said going', type: 'number' }, { header: "Said can't make it", type: 'number', width: 17 },
+        { header: 'Going and came', type: 'number', width: 15 }, { header: 'Said going, did not come', type: 'number', width: 22 }, { header: 'Riders', type: 'number' },
+        { header: 'Pillions', type: 'number' }, { header: 'Members', type: 'number' }, { header: 'Members not signed up', type: 'number', width: 21 }, { header: 'Guests', type: 'number' },
+        { header: 'Total people', type: 'number' }, { header: 'Rider miles', type: 'number' }, { header: 'Incidents', type: 'number' }, { header: 'Register finished', width: 16 },
+      ],
+      rows: rides.map((r) => [r.ride_date, r.title, r.status, r.captain_name, r.distance_miles, r.pre_registered, r.declined, r.pre_registered_attended, r.no_shows,
+        r.riders, r.pillions, r.members, r.walk_ins, r.guests, r.total_people, r.rider_miles, r.incidents, yn(r.register_closed)]),
+    },
+    {
+      name: 'Attendance',
+      columns: [
+        { header: 'Date', type: 'date', width: 12 }, { header: 'Ride', width: 34 }, { header: 'Ride distance (miles)', type: 'number', width: 20 }, { header: 'Name', width: 24 },
+        { header: 'Role', width: 9 }, { header: 'Member or guest', width: 15 }, { header: 'Member number', width: 15 }, { header: 'HOG number', width: 13 },
+        { header: 'HOG expiry', type: 'date', width: 12 }, { header: 'Signed up in advance', width: 19 }, { header: 'Travelling with', width: 20 }, { header: 'Bike', width: 30 },
+        { header: 'Odometer start', type: 'number', width: 14 }, { header: 'Odometer end', type: 'number', width: 14 }, { header: 'Odometer miles', type: 'number', width: 14 },
+      ],
+      rows: people.map((p) => [p.ride_date, p.ride_title, p.ride_distance, p.name, p.role === 'pillion' ? 'Pillion' : 'Rider',
+        p.role === 'pillion' ? 'Pillion' : (p.member_id || p.member_number ? 'Member' : 'Guest'), p.member_number, p.hog_number, p.hog_expiry,
+        p.role === 'pillion' ? '' : yn(p.pre_registered), p.rides_with, p.bike_label, p.odo_start, p.odo_end,
+        p.odo_start != null && p.odo_end != null ? p.odo_end - p.odo_start : null]),
+    },
+    {
+      name: 'Incidents',
+      columns: [{ header: 'Date', type: 'date', width: 12 }, { header: 'Ride', width: 34 }, { header: 'Type', width: 12 }, { header: 'People involved', width: 24 }, { header: 'What happened', width: 70 }, { header: 'Reported by', width: 20 }],
+      rows: incidents.map((i) => [i.ride_date, i.ride_title, ({ accident: 'Accident', medical: 'Medical', breakdown: 'Breakdown', near_miss: 'Near miss', other: 'Other' })[i.kind] || i.kind, i.people, i.description, i.reported_by_name]),
+    },
+  ]);
+}
+
+function odometerWorkbook(report, round) {
+  const statusText = { done: 'Done', due: 'Due', none: 'No reading yet' };
+  return buildXlsx([
+    {
+      name: 'Odometer readings',
+      columns: [
+        { header: 'Member', width: 24 }, { header: 'Member number', width: 15 }, { header: 'HOG number', width: 13 }, { header: 'Bike', width: 30 }, { header: 'Number plate', width: 13 },
+        { header: 'Latest reading (miles)', type: 'number', width: 21 }, { header: 'Date read', type: 'date', width: 12 }, { header: `Round ${round.label}`, width: 22 },
+      ],
+      rows: report.rows.map((r) => [r.member_name, r.member_number, r.hog_number, r.bike, r.reg, r.reading, r.read_on, statusText[r.status]]),
+    },
+    { name: 'No log-in yet', columns: [{ header: 'Member', width: 28 }, { header: 'Member number', width: 15 }], rows: report.noLogin.map((m) => [m.name, m.member_number]) },
+    { name: 'No bike listed', columns: [{ header: 'Member', width: 28 }, { header: 'Member number', width: 15 }], rows: report.noBike.map((m) => [m.name, m.member_number]) },
+  ]);
+}
 
 // ---------------------------------------------------------------------------
 // Actions (buttons)
@@ -159,18 +287,17 @@ const redraw = () => { ui.keepScroll = true; return render(); };
 const actions = {
   tab(el) { ui.tab = el.dataset.tab; return redraw(); },
 
-  async 'toggle-going'(el) {
-    const id = el.dataset.id;
-    if (el.dataset.going) return act(() => store.withdraw(id), 'Removed from this ride');
-    const bike = (await store.listBikes()).find((b) => b.is_default);
-    return act(() => store.signUp(id, bike?.id, null), "You're going");
+  /** "I'm going" / "Can't make it". Tapping the answer you already gave clears it. */
+  async rsvp(el) {
+    const { id, status, current } = el.dataset;
+    const onPage = !!el.dataset.page;
+    if (status === current) return act(() => store.withdraw(id), 'Answer cleared');
+    if (status === 'not_going') return act(() => store.declineRide(id), "Thanks, we've noted you can't make it");
+    const sel = onPage ? document.getElementById('bike') : null;
+    const pil = onPage ? document.getElementById('pillion') : null;
+    const bike = sel ? sel.value : (await store.listBikes()).find((b) => b.is_default)?.id;
+    return act(() => store.signUp(id, bike || null, pil ? pil.value.trim() : null), "You're going");
   },
-  async go(el) {
-    const sel = document.getElementById('bike');
-    const pil = document.getElementById('pillion');
-    return act(() => store.signUp(el.dataset.id, sel ? sel.value : null, pil ? pil.value.trim() : null), "You're going");
-  },
-  withdraw(el) { return act(() => store.withdraw(el.dataset.id), 'Removed from this ride'); },
 
   'cancel-ride'(el) {
     if (!confirm('Cancel this ride? Riders who signed up will see that it has been cancelled.')) return;
@@ -186,12 +313,17 @@ const actions = {
   },
   'undo-checkin'(el) { return act(() => store.undoCheckIn(el.dataset.id), 'Check-in removed'); },
   'register-toggle'(el) {
-    const closing = !el.dataset.closed;
-    if (closing && !confirm('Close the register? Only the club manager can change it afterwards.')) return;
-    return act(() => store.setRegisterClosed(el.dataset.id, closing), closing ? 'Register closed' : 'Register reopened');
+    return act(() => store.setRegisterClosed(el.dataset.id, false), 'Register reopened');
   },
+  'finish-open'() { ui.modal = { type: 'finish' }; return redraw(); },
+  'incident-open'() { ui.modal = { type: 'incident' }; return redraw(); },
+  'incident-delete'(el) {
+    if (!confirm('Delete this incident report? This cannot be undone.')) return;
+    return act(() => store.deleteIncident(el.dataset.id), 'Incident deleted');
+  },
+  'reg-filter'(el) { ui.regFilter = el.dataset.filter; applyRegFilter(); },
   'pillion-open'(el) {
-    ui.modal = { type: 'pillion', id: el.dataset.id, name: el.dataset.name, who: el.dataset.who, has: !!el.dataset.has };
+    ui.modal = { type: 'pillion', id: el.dataset.id, name: el.dataset.name, phone: el.dataset.phone, en: el.dataset.en, ep: el.dataset.ep, who: el.dataset.who, has: !!el.dataset.has };
     return redraw();
   },
   'pillion-remove'(el) { ui.modal = null; return act(() => store.setPillion(el.dataset.id, ''), 'Pillion removed'); },
@@ -215,12 +347,48 @@ const actions = {
   },
   'bike-default'(el) { return act(() => store.setDefaultBike(el.dataset.id), 'Default bike updated'); },
   'bike-delete'(el) {
-    if (!confirm(`Remove ${el.dataset.name}? It will be taken off any rides you're signed up to.`)) return;
+    if (!confirm(`Remove ${el.dataset.name}? Its odometer readings and photo go with it, and it is taken off any rides you're signed up to.`)) return;
     return act(() => store.deleteBike(el.dataset.id), 'Bike removed');
+  },
+  async 'photo-open'(el) {
+    const b = (await store.listBikes()).find((x) => x.id === el.dataset.id);
+    ui.modal = { type: 'photo', id: b.id, name: b.make_model, photo_url: b.photo_url };
+    return redraw();
+  },
+  'photo-remove'(el) { ui.modal = null; return act(() => store.removeBikePhoto(el.dataset.id), 'Photo removed'); },
+  async 'reading-open'(el) {
+    ui.modal = { type: 'reading', id: el.dataset.id, name: el.dataset.name, today: todayStr(), history: (await store.listReadings(el.dataset.id)).slice(0, 8) };
+    return redraw();
+  },
+  async 'reading-delete'(el) {
+    if (!confirm('Delete this reading?')) return;
+    try {
+      await store.deleteReading(el.dataset.id);
+      ui.modal.history = (await store.listReadings(el.dataset.bike)).slice(0, 8);
+      toast('Reading deleted');
+    } catch (e) { fail(e); }
+    return redraw();
   },
   'modal-close'() { ui.modal = null; return redraw(); },
   'modal-backdrop'(el, ev) { if (ev.target === el) { ui.modal = null; return redraw(); } },
 
+  // manager
+  'range-year'() { ui.summary = { from: `${thisYear}-01-01`, to: todayStr() }; return render(); },
+  'range-all'() { ui.summary = { from: addDays(todayStr(), -365), to: todayStr() }; return render(); },
+  async 'xlsx-master'() {
+    try {
+      const bytes = await masterWorkbook(ui.summary.from, ui.summary.to);
+      download(`Thames Valley ride data ${ui.summary.from} to ${ui.summary.to}.xlsx`, bytes, XLSX_TYPE);
+      toast('Excel file downloaded');
+    } catch (e) { fail(e); }
+  },
+  'xlsx-odometer'() {
+    const { report, round } = ui.odo.last || {};
+    if (!report) return;
+    download(`Thames Valley odometer round ${round.label}.xlsx`, odometerWorkbook(report, round), XLSX_TYPE);
+    toast('Excel file downloaded');
+  },
+  'odo-filter'(el) { ui.odo.filter = el.dataset.filter; applyOdoFilter(); },
   async 'csv-attendance'() {
     const rows = await store.listAttendance(ui.report.from, ui.report.to);
     const header = ['Date', 'Ride', 'Name', 'Role', 'Member number', 'Travelling with', 'Bike', 'Odometer start', 'Odometer end', 'Miles', 'HOG number', 'HOG expiry'];
@@ -246,6 +414,18 @@ const actions = {
     } catch (e) { fail(e); }
     return render();
   },
+  'rides-template'() { download('rides example.csv', `\uFEFF${RIDES_TEMPLATE}`); },
+  async 'rides-go'() {
+    const list = ui.rides.parsed?.rides || [];
+    if (!list.length) return;
+    if (!confirm(`Post ${list.length} rides? They will be visible to everyone straight away.`)) return;
+    try {
+      ui.rides.result = await store.importRides(list);
+      ui.rides.text = ''; ui.rides.parsed = null;
+      toast('Rides posted');
+    } catch (e) { fail(e); }
+    return render();
+  },
   approve(el) { return act(() => store.approveMember(el.dataset.id), 'Member approved'); },
 
   // sign-in
@@ -256,7 +436,7 @@ const actions = {
   async signout() { await store.signOut(); session = null; me = null; ui.showSignin = false; ui.signin = { step: 'email', email: '', name: '', error: '' }; location.hash = '#/'; return render(); },
 
   // demo only
-  'demo-role'(el) { store.demo.setRole(el.dataset.role); toast(`Now viewing as ${el.textContent.trim().toLowerCase()}`); location.hash = '#/garage'; return render(); },
+  'demo-level'(el) { store.demo.setLevel(el.dataset.level); toast(`Now viewing as ${el.textContent.trim().toLowerCase()}`); location.hash = '#/garage'; return render(); },
   'demo-reset'() {
     if (!confirm('Reset all the sample data?')) return;
     store.demo.reset(); ui.modal = null; toast('Sample data reset'); location.hash = '#/'; return render();
@@ -273,6 +453,13 @@ document.addEventListener('click', (ev) => {
 // ---------------------------------------------------------------------------
 // Forms and field changes
 // ---------------------------------------------------------------------------
+const wholeMiles = (v, max) => {
+  const t = String(v ?? '').trim();
+  if (t === '') return { value: null };
+  const n = parseMiles(t);
+  return n == null || n > max ? { error: true } : { value: n };
+};
+
 const forms = {
   async signin(f) {
     ui.signin.email = String(f.get('email')).trim();
@@ -302,7 +489,10 @@ const forms = {
   },
   pillion(f) {
     ui.modal = null;
-    return act(() => store.setPillion(f.get('id'), String(f.get('name') || '').trim()), 'Pillion saved');
+    return act(() => store.setPillion(f.get('id'), {
+      name: String(f.get('name') || '').trim(), phone: String(f.get('phone') || '').trim(),
+      emergencyName: String(f.get('emergency_name') || '').trim(), emergencyPhone: String(f.get('emergency_phone') || '').trim(),
+    }), 'Pillion saved');
   },
   odo(f) {
     const num = (v) => { const t = String(v || '').replace(/[,\s]/g, ''); return t === '' ? null : Number(t); };
@@ -313,11 +503,42 @@ const forms = {
     ui.modal = null;
     return act(() => store.setOdometer(f.get('id'), start, end), 'Odometer saved');
   },
+  incident(f) {
+    const description = String(f.get('description') || '').trim();
+    if (!description) { toast('Say what happened', true); return; }
+    ui.modal = null;
+    return act(() => store.addIncident(route().arg, { kind: f.get('kind'), people: String(f.get('people') || '').trim(), description }), 'Incident reported');
+  },
+  finish(f) {
+    const d = wholeMiles(f.get('distance'), 2000);
+    if (d.error) { toast('Enter the distance as whole miles, e.g. 62', true); return; }
+    ui.modal = null;
+    return act(() => store.finishRide(f.get('id'), d.value), 'Ride finished and saved');
+  },
+  reading(f) {
+    const reading = parseMiles(f.get('reading'));
+    const readOn = String(f.get('read_on') || '');
+    if (reading == null) { toast('Enter the miles as a whole number, e.g. 12450', true); return; }
+    if (!readOn || readOn > todayStr()) { toast('Choose today or an earlier date', true); return; }
+    const latest = ui.modal?.history?.[0];
+    if (latest && reading < latest.reading && readOn >= latest.read_on
+      && !confirm(`That is lower than your last reading (${latest.reading.toLocaleString('en-GB')} miles). Save it anyway?`)) return;
+    const bikeId = f.get('id');
+    ui.modal = null;
+    return act(() => store.addReading(bikeId, reading, readOn), 'Reading saved');
+  },
   report(f) {
     const from = String(f.get('from'));
     const to = String(f.get('to'));
     if (from > to) { toast('The start date is after the end date', true); return; }
     ui.report = { from, to };
+    return render();
+  },
+  'summary-range'(f) {
+    const from = String(f.get('from'));
+    const to = String(f.get('to'));
+    if (from > to) { toast('The start date is after the end date', true); return; }
+    ui.summary = { from, to };
     return render();
   },
   profile(f) {
@@ -332,16 +553,17 @@ const forms = {
   },
   walkup(f) {
     const id = route().arg;
+    const text = (k) => String(f.get(k) || '').trim();
     let who;
     if (f.get('mode') === 'member') {
       const number = f.get('number');
       if (!number) { toast('Find and choose a member first', true); return; }
       const name = ui.modal.pick?.full_name || `Member ${number}`;
-      who = { memberNumber: number, name, bikeLabel: String(f.get('bike_text') || '').trim(), pillion: String(f.get('pillion') || '').trim() || null };
+      who = { memberNumber: number, name, bikeLabel: text('bike_text'), pillion: text('pillion') || null };
     } else {
-      const name = String(f.get('name')).trim();
+      const name = text('name');
       if (!name) { toast('Add a name', true); return; }
-      who = { riderId: null, name, bikeLabel: String(f.get('bike_text') || '').trim(), pillion: String(f.get('pillion') || '').trim() || null };
+      who = { riderId: null, name, bikeLabel: text('bike_text'), pillion: text('pillion') || null, phone: text('phone'), emergencyName: text('emergency_name'), emergencyPhone: text('emergency_phone') };
     }
     ui.modal = null;
     return act(() => store.checkIn(id, who), `${who.name} checked in`);
@@ -351,6 +573,9 @@ const forms = {
     const id = form.dataset.id || undefined;
     const row = Object.fromEntries(f);
     delete row.intent;
+    const miles = wholeMiles(row.distance_miles, 2000);
+    if (miles.error) { toast('Enter the distance as whole miles, e.g. 60', true); return; }
+    row.distance_miles = miles.value;
     row.status = intent === 'publish' ? 'published' : intent === 'draft' ? 'draft' : (id ? undefined : 'published');
     try {
       if (!row.status) {
@@ -382,26 +607,44 @@ document.addEventListener('change', (ev) => {
   if (!el) return;
   const kind = el.dataset.change;
   if (kind === 'set-bike') {
-    // only matters if already signed up; otherwise the choice is used when tapping "I'm going"
-    store.getRide(el.dataset.id).then((d) => (d?.ride.my_signup ? act(() => store.setSignupBike(el.dataset.id, el.value), 'Bike updated') : null)).catch(fail);
+    // only matters if already going; otherwise the choice is used when tapping "I'm going"
+    store.getRide(el.dataset.id).then((d) => (d?.ride.my_signup?.status === 'going' ? act(() => store.setSignupBike(el.dataset.id, el.value), 'Bike updated') : null)).catch(fail);
   } else if (kind === 'set-pillion') {
-    store.getRide(el.dataset.id).then((d) => (d?.ride.my_signup ? act(() => store.setSignupPillion(el.dataset.id, el.value.trim()), 'Pillion saved') : null)).catch(fail);
-  } else if (kind === 'import-file') {
+    store.getRide(el.dataset.id).then((d) => (d?.ride.my_signup?.status === 'going' ? act(() => store.setSignupPillion(el.dataset.id, el.value.trim()), 'Pillion saved') : null)).catch(fail);
+  } else if (kind === 'import-file' || kind === 'rides-file') {
     const file = el.files?.[0];
     if (!file) return;
-    if (file.size > 3_000_000) { toast('That file is too big for a member list', true); return; }
-    file.text().then((t) => { ui.import.text = t; ui.import.result = null; return render(); }).catch(fail);
+    if (file.size > 3_000_000) { toast('That file is too big', true); return; }
+    file.text().then((t) => {
+      if (kind === 'import-file') { ui.import.text = t; ui.import.result = null; } else { ui.rides.text = t; ui.rides.result = null; }
+      return render();
+    }).catch(fail);
   } else if (kind === 'import-text') {
     ui.import.text = el.value; ui.import.result = null; render();
-  } else if (kind === 'role') {
-    act(() => store.setRole(el.dataset.id, el.value), 'Role updated');
+  } else if (kind === 'rides-text') {
+    ui.rides.text = el.value; ui.rides.result = null; render();
+  } else if (kind === 'import-number') {
+    ui.import.numberFrom = el.value; render();
+  } else if (kind === 'level') {
+    act(() => store.setLevel(el.dataset.id, el.value), 'Level updated');
+  } else if (kind === 'odo-round') {
+    ui.odo.round = el.value; render();
+  } else if (kind === 'bike-photo') {
+    const file = el.files?.[0];
+    if (!file) return;
+    const id = el.dataset.id;
+    shrinkPhoto(file, store.mode === 'demo' ? { maxEdge: 640, quality: 0.7 } : { maxEdge: 1200, quality: 0.8 })
+      .then((img) => store.setBikePhoto(id, img))
+      .then(() => { ui.modal = null; toast('Photo saved'); return redraw(); })
+      .catch(fail);
   }
 });
 
 let dirTimer;
 let dirSeq = 0;
 document.addEventListener('input', (ev) => {
-  if (ev.target.dataset?.input === 'dir-search') {
+  const kind = ev.target.dataset?.input;
+  if (kind === 'dir-search') {
     const q = ev.target.value;
     clearTimeout(dirTimer);
     const seq = ++dirSeq;
@@ -415,18 +658,19 @@ document.addEventListener('input', (ev) => {
         box.innerHTML = V.directoryResults(list, q, done).toString();
       } catch (e) { fail(e); }
     }, 250);
-    return;
+  } else if (kind === 'reg-search') {
+    applyRegFilter();
+  } else if (kind === 'member-search') {
+    const q = ev.target.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('#member-list .member-row').forEach((row) => {
+      const hit = !q || row.dataset.search.includes(q);
+      row.hidden = !hit;
+      if (hit) shown += 1;
+    });
+    const none = document.getElementById('member-none');
+    if (none) none.hidden = shown > 0;
   }
-  if (ev.target.dataset?.input !== 'reg-search') return;
-  const q = ev.target.value.trim().toLowerCase();
-  let shown = 0;
-  document.querySelectorAll('#reg-list .reg-row').forEach((row) => {
-    const hit = !q || row.dataset.search.includes(q);
-    row.hidden = !hit;
-    if (hit) shown += 1;
-  });
-  const none = document.getElementById('reg-none');
-  if (none) none.hidden = shown > 0;
 });
 
 document.addEventListener('keydown', (ev) => {

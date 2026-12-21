@@ -1,11 +1,17 @@
 // Every screen is a plain function that turns data into HTML. No data fetching in here.
 import { html, raw, icon, dateParts, longDate, shortDate } from './ui.js';
-import { RIDER_FEATURES, ROLE_LABEL, isStaff, isManager, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance } from './shared.js';
+import {
+  RIDER_FEATURES, isStaff, isManager, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance,
+  LEVELS, levelOf, levelLabel, canSetLevels, roundOf, recentRounds, groupByMonth, INCIDENT_KINDS,
+} from './shared.js';
+import { NUMBER_SOURCES } from './csv.js';
 
 const mapsLink = (place) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
 const telHref = (n) => `tel:${String(n || '').replace(/[^\d+]/g, '')}`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const attr = (cond, text) => (cond ? raw(text) : '');
+const miles = (n) => (n == null || n === '' ? '' : `${Number(n).toLocaleString('en-GB')} mi`);
+const num = (n) => Number(n || 0).toLocaleString('en-GB');
 
 // ---------------------------------------------------------------------------
 // Page frame
@@ -19,7 +25,7 @@ export function page({ me, active, mode, pending = 0 }, content, modal = '') {
     ['garage', '#/garage', RIDER_FEATURES ? 'Garage' : 'Account', icon.garage],
   ].filter(Boolean);
   return html`
-    ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device</div>` : ''}
+    ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
     <header class="topbar">
       <a class="brand" href="#/" aria-label="Thames Valley Chapter, home">
         <img src="icons/logo-96.png" alt="" width="40" height="40">
@@ -66,18 +72,22 @@ export function publicRidesView({ rides }) {
             <dl class="where">
               <div><dt>Meet</dt><dd>${hhmm(r.meet_time)} · ${r.meet_place}${r.meet_detail ? html`<br><span class="muted">${r.meet_detail}</span>` : ''}</dd></div>
               <div><dt>Finish</dt><dd>${r.end_time ? `${hhmm(r.end_time)} · ` : ''}${r.end_place}${r.end_detail ? html`<br><span class="muted">${r.end_detail}</span>` : ''}</dd></div>
+              ${r.distance_miles ? html`<div><dt>Miles</dt><dd>About ${num(r.distance_miles)} miles</dd></div>` : ''}
             </dl>
             ${r.notes ? html`<p class="muted pub-notes">${r.notes}</p>` : ''}
           </div>
         </div>
       </article>`;
   };
+  const groups = groupByMonth(rides);
   return authShell(html`
     <h1 class="title">Upcoming rides</h1>
     <p class="muted">Open to everyone. No sign-in needed.</p>
-    ${rides.length ? html`<div class="stack">${rides.map(card)}</div>` : html`<p class="empty">No rides are listed at the moment. Check back soon.</p>`}
+    ${rides.length ? groups.map((g) => html`<h2 class="h2 month">${g.label}</h2><div class="stack">${g.rides.map(card)}</div>`)
+      : html`<p class="empty">No rides are listed at the moment. Check back soon.</p>`}
     <div class="card pub-signin">
-      <p><strong>Road captain or club manager?</strong></p>
+      <p><strong>${RIDER_FEATURES ? 'Club member?' : 'Road captain or club manager?'}</strong></p>
+      ${RIDER_FEATURES ? html`<p class="muted small">Sign in to say if you're coming, keep your bikes and odometer readings, and more.</p>` : ''}
       <button class="btn primary block" type="button" data-action="show-signin">Sign in</button>
     </div>`);
 }
@@ -86,7 +96,7 @@ export function signInView({ step, email, name, error }) {
   return authShell(html`
     <p><button class="link" type="button" data-action="hide-signin">← Upcoming rides</button></p>
     <h1 class="title">Sign in</h1>
-    <p class="muted">For road captains and the club manager. No password to remember.</p>
+    <p class="muted">${RIDER_FEATURES ? 'Use the email address the club has for you. ' : 'For road captains and the club manager. '}No password to remember.</p>
     ${error ? html`<div class="notice danger" role="alert">${error}</div>` : ''}
     ${step === 'code' ? html`
       <div class="notice" role="status">We've emailed <strong>${email}</strong>. Tap the link in the email, or type the 6-digit code from it below.</div>
@@ -98,8 +108,8 @@ export function signInView({ step, email, name, error }) {
       <p><button class="link" type="button" data-action="signin-restart">Use a different email</button></p>
     ` : html`
       <form class="stack" data-form="signin">
-        <div class="field"><label for="name">Your name <span class="muted">(first time only)</span></label>
-          <input id="name" name="name" autocomplete="name" maxlength="80" value="${name || ''}"></div>
+        ${RIDER_FEATURES ? '' : html`<div class="field"><label for="name">Your name <span class="muted">(first time only)</span></label>
+          <input id="name" name="name" autocomplete="name" maxlength="80" value="${name || ''}"></div>`}
         <div class="field"><label for="email">Email address</label>
           <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required value="${email || ''}"></div>
         <button class="btn primary block" type="submit">Email me a sign-in link</button>
@@ -118,11 +128,11 @@ export function pendingView({ me, error }) {
       </div>`);
   }
   return authShell(html`
-    <h1 class="title">Welcome, ${me.full_name.split(' ')[0] || 'rider'}</h1>
+    <h1 class="title">Welcome${me.full_name && me.full_name.includes('@') === false && me.full_name !== me.email.split('@')[0] ? `, ${me.full_name.split(' ')[0]}` : ''}</h1>
     <p class="muted">One more step: link your club membership so we know it's you.</p>
     ${error ? html`<div class="notice danger" role="alert">${error}</div>` : ''}
     <form class="stack" data-form="claim" autocomplete="off">
-      <div class="field"><label for="mn">Your member number</label>
+      <div class="field"><label for="mn">Your HOG number <span class="muted">(or member number)</span></label>
         <input id="mn" name="member_number" maxlength="30" required autocapitalize="characters" autocomplete="off" autofocus>
         <p class="muted small">It must match the email you signed in with (${me.email}). For privacy, the app never shows anyone's details at this stage, it only says whether it matched.</p></div>
       <button class="btn primary block" type="submit">Link my membership</button>
@@ -142,9 +152,17 @@ export const messageView = (title, text, back = true) => html`
 // Rides list
 // ---------------------------------------------------------------------------
 
+/** "I'm going" / "Can't make it": the answer shows, and tapping it again clears it. */
+function rsvpButtons(r, size = 'small') {
+  const st = r.my_signup?.status || '';
+  return html`<div class="rsvp" role="group" aria-label="Are you coming to ${r.title}?">
+    <button class="btn ${size} ${st === 'going' ? 'primary' : 'outline'}" type="button" data-action="rsvp" data-id="${r.id}" data-status="going" data-current="${st}" aria-pressed="${(st === 'going') ? 'true' : 'false'}">${st === 'going' ? html`${icon.tick} Going` : "I'm going"}</button>
+    <button class="btn ${size} ${st === 'not_going' ? 'no-on' : 'outline'}" type="button" data-action="rsvp" data-id="${r.id}" data-status="not_going" data-current="${st}" aria-pressed="${(st === 'not_going') ? 'true' : 'false'}">${st === 'not_going' ? 'Not going' : "Can't make it"}</button>
+  </div>`;
+}
+
 function rideCard(r, today) {
   const p = dateParts(r.ride_date);
-  const going = !!r.my_signup;
   const cancelled = r.status === 'cancelled';
   const past = r.ride_date < today;
   return html`
@@ -159,14 +177,13 @@ function rideCard(r, today) {
           <dl class="where">
             <div><dt>Meet</dt><dd>${hhmm(r.meet_time)} · ${r.meet_place}</dd></div>
             <div><dt>Finish</dt><dd>${r.end_time ? `${hhmm(r.end_time)} · ` : ''}${r.end_place}</dd></div>
+            ${r.distance_miles ? html`<div><dt>Miles</dt><dd>${num(r.distance_miles)}</dd></div>` : ''}
           </dl>
         </div>
       </div>
       ${RIDER_FEATURES ? html`<div class="ride-foot">
         <span class="muted">${plural(r.going_count, 'rider', 'riders')} ${past ? 'went' : 'going'}</span>
-        ${cancelled || past ? '' : going
-          ? html`<button class="btn outline" type="button" data-action="toggle-going" data-id="${r.id}" data-going="1">${icon.tick} You're going</button>`
-          : html`<button class="btn primary" type="button" data-action="toggle-going" data-id="${r.id}">I'm going</button>`}
+        ${cancelled || past || r.status === 'draft' ? '' : rsvpButtons(r)}
       </div>` : ''}
     </article>`;
 }
@@ -176,7 +193,7 @@ export function ridesView({ rides }, ui) {
   let list;
   let empty;
   if (ui.tab === 'going') {
-    list = rides.filter((r) => r.ride_date >= today && r.my_signup && r.status !== 'cancelled');
+    list = rides.filter((r) => r.ride_date >= today && r.my_signup?.status === 'going' && r.status !== 'cancelled');
     empty = "You haven't said you're going to any rides yet.";
   } else if (ui.tab === 'past') {
     list = rides.filter((r) => r.ride_date < today).reverse();
@@ -185,13 +202,14 @@ export function ridesView({ rides }, ui) {
     list = rides.filter((r) => r.ride_date >= today);
     empty = 'No rides posted yet. Check back soon.';
   }
-  const tab = (key, label) => html`<button type="button" class="pill ${ui.tab === key ? 'on' : ''}" data-action="tab" data-tab="${key}" aria-pressed="${ui.tab === key}">${label}</button>`;
+  const tab = (key, label) => html`<button type="button" class="pill ${ui.tab === key ? 'on' : ''}" data-action="tab" data-tab="${key}" aria-pressed="${(ui.tab === key) ? 'true' : 'false'}">${label}</button>`;
+  const groups = ui.tab === 'past' ? groupByMonth(list.slice().reverse()).reverse().map((g) => ({ ...g, rides: g.rides.slice().reverse() })) : groupByMonth(list);
   return html`
     <h1 class="title">Rides</h1>
     <div class="pills" role="group" aria-label="Show">${tab('upcoming', 'Upcoming')}${RIDER_FEATURES ? tab('going', "I'm going") : ''}${tab('past', 'Past')}</div>
-    <div class="stack">
-      ${list.length ? list.map((r) => rideCard(r, today)) : html`<p class="empty">${empty}</p>`}
-    </div>`;
+    ${list.length
+      ? groups.map((g) => html`<h2 class="h2 month">${g.label}</h2><div class="stack">${g.rides.map((r) => rideCard(r, today))}</div>`)
+      : html`<p class="empty">${empty}</p>`}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -202,7 +220,8 @@ export function rideView({ me, ride, going, bikes }) {
   const today = todayStr();
   const past = ride.ride_date < today;
   const cancelled = ride.status === 'cancelled';
-  const mine = !!ride.my_signup;
+  const st = ride.my_signup?.status || '';
+  const mine = st === 'going';
   const open = !past && !cancelled && ride.status !== 'draft';
   const selected = mine ? ride.my_signup.bike_id || '' : (bikes.find((b) => b.is_default) || bikes[0])?.id || '';
   return html`
@@ -211,6 +230,7 @@ export function rideView({ me, ride, going, bikes }) {
     <h1 class="title">${ride.title}</h1>
     ${ride.status === 'draft' ? html`<span class="badge">Draft, only you can see this</span>` : ''}
     ${ride.captain_name ? html`<p class="muted">Road captain: <strong>${ride.captain_name}</strong></p>` : ''}
+    ${ride.distance_miles ? html`<p class="muted">Distance: about <strong>${num(ride.distance_miles)} miles</strong></p>` : ''}
     ${cancelled ? html`<div class="notice danger" role="alert">This ride has been cancelled.</div>` : ''}
 
     <section class="card route" aria-label="Route">
@@ -237,6 +257,8 @@ export function rideView({ me, ride, going, bikes }) {
 
     ${open && RIDER_FEATURES ? html`
       <section class="stack">
+      <h2 class="h2">Are you coming?</h2>
+      ${st === 'not_going' ? html`<p class="muted">You've told the club you can't make this one. Tap "I'm going" if that changes.</p>` : ''}
       <div class="field">
         <label for="bike">Which bike are you bringing?</label>
         ${bikes.length ? html`
@@ -265,6 +287,7 @@ export function rideView({ me, ride, going, bikes }) {
         <div class="row-actions">
           <a class="btn outline" href="#/checkin/${ride.id}">${icon.checkin} Open check-in</a>
           ${isManager(me.role) ? html`
+            <a class="btn outline" href="#/summary/${ride.id}">Ride summary</a>
             <a class="btn outline" href="#/edit/${ride.id}">Edit ride</a>
             ${cancelled
               ? html`<button class="btn outline" type="button" data-action="reinstate-ride" data-id="${ride.id}">Reinstate ride</button>`
@@ -272,11 +295,10 @@ export function rideView({ me, ride, going, bikes }) {
         </div>
       </section>` : ''}
 
-    ${open ? html`
-      <div class="actionbar">
-        ${mine
-          ? html`<button class="btn outline block" type="button" data-action="withdraw" data-id="${ride.id}">You're going · tap to cancel</button>`
-          : html`<button class="btn primary block" type="button" data-action="go" data-id="${ride.id}">I'm going</button>`}
+    ${open && RIDER_FEATURES ? html`
+      <div class="actionbar two">
+        <button class="btn ${st === 'not_going' ? 'no-on' : 'outline'}" type="button" data-action="rsvp" data-id="${ride.id}" data-status="not_going" data-current="${st}" data-page="1" aria-pressed="${(st === 'not_going') ? 'true' : 'false'}">${st === 'not_going' ? 'Not going' : "Can't make it"}</button>
+        <button class="btn ${mine ? 'primary' : 'outline'}" type="button" data-action="rsvp" data-id="${ride.id}" data-status="going" data-current="${st}" data-page="1" aria-pressed="${(mine) ? 'true' : 'false'}">${mine ? html`${icon.tick} You're going` : "I'm going"}</button>
       </div>` : ''}`;
 }
 
@@ -310,15 +332,20 @@ export function checkinIndexView({ rides }) {
     ${usable.length ? '' : html`<p class="empty">No rides in the last or next two weeks.</p>`}`;
 }
 
+const callBtn = (label, number) => (number
+  ? html`<a class="btn small outline" href="${telHref(number)}">${icon.phone} ${label}</a>` : '');
+
 export function registerView({ me, reg }, ui) {
-  const { ride, rows, counts, closed } = reg;
+  const { ride, rows, counts, closed, incidents = [] } = reg;
   const canEdit = !closed || isManager(me.role);
   const pct = counts.signedUp ? Math.round((counts.checkedSigned / counts.signedUp) * 100) : 0;
+  const waiting = rows.filter((r) => !r.checkin).length;
   const row = (r) => html`
-    <li class="reg-row ${r.checkin ? 'is-in' : ''}" data-search="${`${r.name} ${r.road_name} ${r.bike_label} ${r.pillion?.name || ''}`.toLowerCase()}">
+    <li class="reg-row ${r.checkin ? 'is-in' : ''}" data-state="${r.checkin ? 'in' : 'out'}" data-search="${`${r.name} ${r.road_name} ${r.bike_label} ${r.pillion?.name || ''} ${r.member_number || ''} ${r.hog_number || ''}`.toLowerCase()}">
       <div class="reg-main">
         <p class="reg-name">${r.name}${r.road_name ? html` <span class="muted">“${r.road_name}”</span>` : ''}
-          ${!r.signed_up && (r.guest || counts.signedUp) ? html`<span class="badge">${r.guest ? 'Guest' : 'Walk-up'}</span>` : ''}</p>
+          ${!r.signed_up && (r.guest || counts.signedUp) ? html`<span class="badge">${r.guest ? 'Guest' : 'Walk-up'}</span>` : ''}
+          ${r.first_aid ? html`<span class="badge accent">First aid</span>` : ''}</p>
         ${r.member_number ? html`<p class="muted reg-num">Member ${r.member_number}</p>` : ''}
         <p class="reg-bike">${r.bike_label ? html`<span class="plate-text">${r.bike_label}</span>` : html`<span class="muted">No bike listed</span>`}</p>
         ${r.pillion ? html`<p class="reg-pillion">${icon.pillion} Pillion: <strong>${r.pillion.name}</strong>${r.pillion.checked ? '' : html` <span class="muted">(planned)</span>`}</p>` : ''}
@@ -326,26 +353,37 @@ export function registerView({ me, reg }, ui) {
           <p class="reg-odo">${r.miles != null ? html`Odometer ${r.odo_start.toLocaleString('en-GB')} → ${r.odo_end.toLocaleString('en-GB')} · <strong>${fmtMiles(r.miles)}</strong>`
             : r.odo_start != null ? html`Odometer start ${r.odo_start.toLocaleString('en-GB')}` : html`<span class="muted">No odometer reading yet</span>`}</p>
           <div class="reg-tools">
-            <button class="btn small outline" type="button" data-action="pillion-open" data-id="${r.checkin.id}" data-name="${r.pillion?.name || r.passenger_name || ''}" data-has="${r.pillion?.checked ? '1' : ''}" data-who="${r.name}" ${attr(!canEdit, 'disabled')}>${r.pillion?.checked ? 'Pillion' : '+ Pillion'}</button>
+            <button class="btn small outline" type="button" data-action="pillion-open" data-id="${r.checkin.id}" data-name="${r.pillion?.name || r.passenger_name || ''}" data-phone="${r.pillion?.phone || ''}" data-en="${r.pillion?.emergency?.name || ''}" data-ep="${r.pillion?.emergency?.phone || ''}" data-has="${r.pillion?.checked ? '1' : ''}" data-who="${r.name}" ${attr(!canEdit, 'disabled')}>${r.pillion?.checked ? 'Pillion' : '+ Pillion'}</button>
             <button class="btn small outline" type="button" data-action="odo-open" data-id="${r.checkin.id}" data-start="${r.odo_start ?? ''}" data-end="${r.odo_end ?? ''}" data-who="${r.name}" ${attr(!canEdit, 'disabled')}>Odometer</button>
+            ${callBtn('Call', r.phone)}
+            ${callBtn('Emergency', r.emergency?.phone)}
           </div>` : ''}
-        ${!r.guest ? html`
-          <details class="reg-details">
-            <summary>Rider card</summary>
-            ${r.phone ? html`<p>Mobile: <a href="${telHref(r.phone)}">${r.phone}</a></p>` : html`<p class="muted">No mobile number on file.</p>`}
-            ${r.hog_number ? html`<p>HOG number: <strong>${r.hog_number}</strong>${r.hog_expiry ? html` · expires ${niceDate(r.hog_expiry)}${isExpired(r.hog_expiry) ? html` <span class="badge danger">Expired</span>` : ''}` : ''}</p>` : html`<p class="muted">No HOG number on file.</p>`}
-          </details>` : ''}
+        <details class="reg-details" ${attr(!!r.checkin && !r.phone && !r.emergency, 'open')}>
+          <summary>${r.checkin ? 'Contact and emergency details' : 'Rider card'}</summary>
+          ${r.phone ? html`<p>Mobile: <a href="${telHref(r.phone)}">${r.phone}</a></p>` : html`<p class="muted">No mobile number on file.</p>`}
+          ${r.checkin
+            ? (r.emergency
+              ? html`<p>Emergency contact: <strong>${r.emergency.name || 'Not named'}</strong>${r.emergency.relationship ? ` (${r.emergency.relationship})` : ''}${r.emergency.phone ? html` · <a href="${telHref(r.emergency.phone)}">${r.emergency.phone}</a>` : ''}</p>`
+              : html`<p class="warn">No emergency contact on file for ${r.name}.</p>`)
+            : html`<p class="muted small">Their emergency contact appears here once they are checked in.</p>`}
+          ${r.pillion?.checked ? html`<p>Pillion ${r.pillion.name}: ${r.pillion.phone ? html`<a href="${telHref(r.pillion.phone)}">${r.pillion.phone}</a>` : html`<span class="muted">no mobile</span>`}${r.pillion.emergency ? html` · emergency ${r.pillion.emergency.name || ''} ${r.pillion.emergency.phone ? html`<a href="${telHref(r.pillion.emergency.phone)}">${r.pillion.emergency.phone}</a>` : ''}` : ''}</p>` : ''}
+          ${!r.guest ? (r.hog_number ? html`<p>HOG number: <strong>${r.hog_number}</strong>${r.hog_expiry ? html` · expires ${niceDate(r.hog_expiry)}${isExpired(r.hog_expiry) ? html` <span class="badge danger">Expired</span>` : ''}` : ''}</p>` : html`<p class="muted">No HOG number on file.</p>`) : ''}
+          ${r.advanced_rider ? html`<p>Advanced rider: ${r.advanced_rider}</p>` : ''}
+          ${r.first_aid ? html`<p>First aid: ${r.first_aid}</p>` : ''}
+          ${r.member_status ? html`<p class="muted small">Membership status: ${r.member_status}</p>` : ''}
+        </details>
       </div>
       ${r.checkin
         ? html`<button class="btn here" type="button" data-action="undo-checkin" data-id="${r.checkin.id}" aria-label="${r.name} is checked in. Tap to undo" ${attr(!canEdit, 'disabled')}>${icon.tick} Here</button>`
         : html`<button class="btn outline" type="button" data-action="checkin" data-rider="${r.rider_id}" data-name="${r.name}" data-bike="${r.bike_label}" data-pillion="${r.pillion?.name || ''}" aria-label="Check in ${r.name}" ${attr(!canEdit, 'disabled')}>Check in</button>`}
     </li>`;
+  const fpill = (key, label) => html`<button type="button" class="pill ${(ui.regFilter || 'all') === key ? 'on' : ''}" data-action="reg-filter" data-filter="${key}" aria-pressed="${((ui.regFilter || 'all') === key) ? 'true' : 'false'}">${label}</button>`;
 
   return html`
     <a class="back" href="#/checkin">${icon.back} All rides</a>
     <p class="eyebrow">Check-in</p>
     <h1 class="title">${ride.title}</h1>
-    <p class="muted">${shortDate(ride.ride_date)} · ${hhmm(ride.meet_time)} · ${ride.meet_place}</p>
+    <p class="muted">${shortDate(ride.ride_date)} · ${hhmm(ride.meet_time)} · ${ride.meet_place}${ride.distance_miles ? ` · about ${num(ride.distance_miles)} miles` : ''}</p>
 
     <section class="card progress" aria-label="Progress">
       <p class="big"><b>${counts.people}</b> <span>on the ride</span></p>
@@ -353,25 +391,39 @@ export function registerView({ me, reg }, ui) {
       ${counts.signedUp ? html`<div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div>` : ''}
     </section>
 
-    ${closed ? html`<div class="notice" role="status">This register is closed.${isManager(me.role) ? ' As manager you can still make changes or reopen it.' : ' Ask the club manager if something needs correcting.'}</div>` : ''}
+    ${closed ? html`<div class="notice" role="status">This ride has been finished and saved.${isManager(me.role) ? ' As manager you can still make changes or reopen it.' : ' Ask the club manager if something needs correcting.'}</div>` : ''}
 
     <div class="field">
       <label class="visually-hidden" for="rsearch">Search riders</label>
-      <input id="rsearch" type="search" placeholder="Search name, road name or plate" data-input="reg-search" autocomplete="off">
+      <input id="rsearch" type="search" placeholder="Search name, road name, HOG number or plate" data-input="reg-search" autocomplete="off">
     </div>
+    ${rows.length ? html`<div class="pills" role="group" aria-label="Show">${fpill('all', `Everyone (${rows.length})`)}${fpill('out', `Still to arrive (${waiting})`)}${fpill('in', `Here (${rows.length - waiting})`)}</div>` : ''}
 
     ${rows.length ? html`<ul class="reg-list" id="reg-list">${rows.map(row)}</ul><p class="empty" id="reg-none" hidden>No match.</p>`
       : html`<p class="empty">Nobody is on the register yet. Tap “Add rider” and search the member list as people arrive.</p>`}
+
+    <section aria-label="Incidents">
+      <div class="split"><h2 class="h2">Incidents</h2>
+        <button class="btn small outline" type="button" data-action="incident-open">+ Report</button></div>
+      ${incidents.length ? html`<ul class="stack">${incidents.map((i) => html`<li class="card incident">
+        <p><span class="badge ${i.kind === 'accident' || i.kind === 'medical' ? 'danger' : ''}">${INCIDENT_KINDS[i.kind] || 'Other'}</span> ${i.people ? html`<strong>${i.people}</strong>` : ''}</p>
+        <p class="pre">${i.description}</p>
+        <p class="muted small">${i.reported_by_name ? `Reported by ${i.reported_by_name}` : 'Reported'}</p>
+        ${isManager(me.role) ? html`<button class="link" type="button" data-action="incident-delete" data-id="${i.id}">Delete</button>` : ''}
+      </li>`)}</ul>` : html`<p class="muted">None reported.</p>`}
+    </section>
 
     <div class="actionbar two">
       <button class="btn outline" type="button" data-action="walkup-open" ${attr(!canEdit, 'disabled')}>+ Add rider</button>
       ${closed
         ? (isManager(me.role) ? html`<button class="btn primary" type="button" data-action="register-toggle" data-id="${ride.id}" data-closed="1">Reopen register</button>` : '')
-        : html`<button class="btn primary" type="button" data-action="register-toggle" data-id="${ride.id}">Close register</button>`}
+        : html`<button class="btn primary" type="button" data-action="finish-open">Finish ride</button>`}
     </div>
     ${ui.modal?.type === 'walkup' ? walkupModal(ui.modal) : ''}
     ${ui.modal?.type === 'pillion' ? pillionModal(ui.modal) : ''}
-    ${ui.modal?.type === 'odo' ? odoModal(ui.modal) : ''}`;
+    ${ui.modal?.type === 'odo' ? odoModal(ui.modal) : ''}
+    ${ui.modal?.type === 'incident' ? incidentModal(ui.modal) : ''}
+    ${ui.modal?.type === 'finish' ? finishModal(ui.modal, reg) : ''}`;
 }
 
 function pillionModal(m) {
@@ -380,6 +432,11 @@ function pillionModal(m) {
     <form class="stack" data-form="pillion">
       <input type="hidden" name="id" value="${m.id}">
       <div class="field"><label for="pn2">Pillion's name</label><input id="pn2" name="name" value="${m.name}" maxlength="80" autofocus autocomplete="off"></div>
+      <div class="field"><label for="pn3">Their mobile <span class="muted">(optional)</span></label><input id="pn3" name="phone" value="${m.phone || ''}" maxlength="30" inputmode="tel" autocomplete="off"></div>
+      <div class="two-col">
+        <div class="field"><label for="pn4">Emergency contact <span class="muted">(optional)</span></label><input id="pn4" name="emergency_name" value="${m.en || ''}" maxlength="80" autocomplete="off"></div>
+        <div class="field"><label for="pn5">Their number</label><input id="pn5" name="emergency_phone" value="${m.ep || ''}" maxlength="30" inputmode="tel" autocomplete="off"></div>
+      </div>
       <div class="row-actions">
         <button class="btn primary" type="submit">Save pillion</button>
         ${m.has ? html`<button class="btn outline danger" type="button" data-action="pillion-remove" data-id="${m.id}">Remove pillion</button>` : ''}
@@ -401,8 +458,33 @@ function odoModal(m) {
     </form>`);
 }
 
+function incidentModal() {
+  return modal('Report an incident', html`
+    <form class="stack" data-form="incident">
+      <div class="field"><label for="ik">What kind of incident?</label>
+        <select id="ik" name="kind">${Object.entries(INCIDENT_KINDS).map(([k, label]) => html`<option value="${k}" ${attr(k === 'other', 'selected')}>${label}</option>`)}</select></div>
+      <div class="field"><label for="ip">Who was involved? <span class="muted">(optional)</span></label><input id="ip" name="people" maxlength="200" placeholder="Names" autocomplete="off"></div>
+      <div class="field"><label for="id">What happened?</label><textarea id="id" name="description" rows="5" maxlength="2000" required autofocus placeholder="Where, when, what was done, who was told"></textarea></div>
+      <div class="row-actions"><button class="btn primary" type="submit">Save report</button><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>
+    </form>`);
+}
+
+function finishModal(m, reg) {
+  const { counts, ride, incidents = [] } = reg;
+  return modal('Finish this ride', html`
+    <p class="muted"><strong>${counts.people}</strong> on the ride: ${plural(counts.checked, 'rider', 'riders')}${counts.pillions ? ` and ${plural(counts.pillions, 'pillion', 'pillions')}` : ''}${counts.walkUps ? `, ${plural(counts.walkUps, 'walk-up', 'walk-ups')}` : ''}. ${incidents.length ? `${plural(incidents.length, 'incident', 'incidents')} reported.` : 'No incidents reported.'}</p>
+    <form class="stack" data-form="finish">
+      <input type="hidden" name="id" value="${ride.id}">
+      <div class="field"><label for="fd">Distance ridden (miles)</label>
+        <input id="fd" name="distance" value="${m.distance ?? ride.distance_miles ?? ''}" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" autofocus>
+        <p class="muted small">Planned: ${ride.distance_miles ? `${num(ride.distance_miles)} miles` : 'not set'}. Change it if the route was different.</p></div>
+      <p class="muted small">This saves the ride and locks the register. Only the club manager can change it afterwards.</p>
+      <div class="row-actions"><button class="btn primary" type="submit">Finish and save</button><button class="btn ghost" type="button" data-action="modal-close">Not yet</button></div>
+    </form>`);
+}
+
 function walkupModal(m) {
-  const tab = (key, label) => html`<button type="button" class="pill ${m.mode === key ? 'on' : ''}" data-action="walkup-mode" data-mode="${key}" aria-pressed="${m.mode === key}">${label}</button>`;
+  const tab = (key, label) => html`<button type="button" class="pill ${m.mode === key ? 'on' : ''}" data-action="walkup-mode" data-mode="${key}" aria-pressed="${(m.mode === key) ? 'true' : 'false'}">${label}</button>`;
   const pick = m.pick;
   return modal('Add a rider', html`
     <div class="pills" role="group" aria-label="Who is it">${tab('member', 'Club member')}${tab('guest', 'Guest')}</div>
@@ -418,11 +500,17 @@ function walkupModal(m) {
         <div class="field"><label for="wb">Bike and number plate <span class="muted">(optional)</span></label><input id="wb" name="bike_text" maxlength="120" placeholder="e.g. Street Glide · WR19 TVC" autocomplete="off"></div>
       ` : html`
         <div class="field"><label for="dq">Find a member</label>
-          <input id="dq" type="search" placeholder="Name or member number" data-input="dir-search" autocomplete="off" autofocus></div>
+          <input id="dq" type="search" placeholder="Name, HOG number or member number" data-input="dir-search" autocomplete="off" autofocus></div>
         <div id="dir-results" aria-live="polite"><p class="muted">Type at least two letters.</p></div>
       `) : html`
-        <div class="field"><label for="gn">Name</label><input id="gn" name="name" maxlength="80" required autofocus></div>
-        <div class="field"><label for="gb">Bike and number plate</label><input id="gb" name="bike_text" maxlength="120" placeholder="e.g. Triumph Bonneville · AB12 CDE"></div>
+        <p class="muted small">For someone trying the club. Their details are kept with this ride for the road captains.</p>
+        <div class="field"><label for="gn">Name</label><input id="gn" name="name" maxlength="80" required autofocus autocomplete="off"></div>
+        <div class="field"><label for="gm">Mobile</label><input id="gm" name="phone" maxlength="30" inputmode="tel" autocomplete="off"></div>
+        <div class="two-col">
+          <div class="field"><label for="ge">Emergency contact</label><input id="ge" name="emergency_name" maxlength="80" autocomplete="off"></div>
+          <div class="field"><label for="gq">Their number</label><input id="gq" name="emergency_phone" maxlength="30" inputmode="tel" autocomplete="off"></div>
+        </div>
+        <div class="field"><label for="gb">Bike and number plate</label><input id="gb" name="bike_text" maxlength="120" placeholder="e.g. Triumph Bonneville · AB12 CDE" autocomplete="off"></div>
       `}
       ${m.mode === 'guest' || pick ? html`
         <div class="field"><label for="gp">Pillion <span class="muted">(optional)</span></label><input id="gp" name="pillion" maxlength="80" placeholder="Passenger's name" autocomplete="off"></div>
@@ -439,39 +527,56 @@ export function directoryResults(list, q, done) {
     const here = done.has(x.member_number) || (x.rider_id && done.has(x.rider_id));
     return html`<li><button type="button" class="dir-item" data-action="dir-pick" data-number="${x.member_number}" data-name="${x.full_name}" data-hog="${x.hog_number || ''}" data-exp="${x.hog_expiry || ''}" ${attr(here, 'disabled')}>
       <span class="reg-name">${x.full_name || `Member ${x.member_number}`}</span>
-      <span class="muted">Member ${x.member_number}${x.hog_number ? ` · HOG ${x.hog_number}` : ''}${here ? ' · already here' : ''}</span></button></li>`;
+      <span class="muted">${x.hog_number ? `HOG ${x.hog_number} · ` : ''}Member ${x.member_number}${here ? ' · already here' : ''}</span></button></li>`;
   })}</ul>`;
 }
 
 // ---------------------------------------------------------------------------
-// Garage (profile and bikes)
+// Garage (profile, bikes, odometer)
 // ---------------------------------------------------------------------------
 
 export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
-  const bike = (b) => html`
+  const round = roundOf(todayStr());
+  const dueBikes = bikes.filter((b) => !b.last_reading || b.last_reading.read_on < round.from);
+  const bike = (b) => {
+    const due = !b.last_reading || b.last_reading.read_on < round.from;
+    return html`
     <article class="card bike">
-      <div class="split">
-        <div><p class="ride-title">${b.make_model}</p>
-          <p class="muted">${[b.year, b.colour].filter(Boolean).join(' · ') || 'No other details'}</p></div>
-        ${b.is_default ? html`<span class="badge accent">Default</span>` : ''}
+      <div class="bike-head">
+        <button class="bike-photo" type="button" data-action="photo-open" data-id="${b.id}" aria-label="${b.photo_url ? 'Change' : 'Add'} photo of ${b.make_model}">
+          ${b.photo_url ? html`<img src="${b.photo_url}" alt="${b.make_model}">` : html`<span class="ph">${icon.garage}<small>Add photo</small></span>`}
+        </button>
+        <div class="bike-info">
+          <div class="split"><p class="ride-title">${b.make_model}</p>${b.is_default ? html`<span class="badge accent">Default</span>` : ''}</div>
+          <p class="muted">${[b.year, b.colour].filter(Boolean).join(' · ') || 'No other details'}</p>
+          <p><span class="plate">${b.reg}</span></p>
+        </div>
       </div>
-      <p><span class="plate">${b.reg}</span></p>
+      <div class="odo-line ${due ? 'is-due' : ''}">
+        <div>
+          ${b.last_reading ? html`<p><strong>${miles(b.last_reading.reading)}</strong> <span class="muted">on ${niceDate(b.last_reading.read_on)}</span></p>` : html`<p class="muted">No odometer reading yet</p>`}
+          ${due ? html`<span class="badge danger">Reading due</span>` : html`<span class="badge ok">Up to date</span>`}
+        </div>
+        <button class="btn small ${due ? 'primary' : 'outline'}" type="button" data-action="reading-open" data-id="${b.id}" data-name="${b.make_model}">Add reading</button>
+      </div>
       <div class="row-actions">
         <button class="btn small outline" type="button" data-action="bike-edit" data-id="${b.id}">Edit</button>
         ${b.is_default ? '' : html`<button class="btn small outline" type="button" data-action="bike-default" data-id="${b.id}">Make default</button>`}
         <button class="btn small outline danger" type="button" data-action="bike-delete" data-id="${b.id}" data-name="${b.make_model}">Remove</button>
       </div>
     </article>`;
-  const roleBtn = (role) => html`<button type="button" class="pill ${me.role === role ? 'on' : ''}" data-action="demo-role" data-role="${role}" aria-pressed="${me.role === role}">${ROLE_LABEL[role]}</button>`;
+  };
+  const levelBtn = (level) => html`<button type="button" class="pill ${levelOf(me) === level ? 'on' : ''}" data-action="demo-level" data-level="${level}" aria-pressed="${(levelOf(me) === level) ? 'true' : 'false'}">${LEVELS[level]}</button>`;
   return html`
     <div class="profile-head">
       <div class="avatar big" aria-hidden="true">${initials(me.full_name)}</div>
       <div><h1 class="title tight">${me.full_name || (RIDER_FEATURES ? 'Your garage' : 'Your account')}</h1>
-        <p class="muted">${ROLE_LABEL[me.role]}${me.road_name ? ` · “${me.road_name}”` : ''}</p></div>
+        <p class="muted">${levelLabel(me)}${me.road_name ? ` · “${me.road_name}”` : ''}</p></div>
     </div>
-    ${RIDER_FEATURES ? html`<div class="stats">
+    ${RIDER_FEATURES ? html`${dueBikes.length ? html`<div class="notice due-note" role="status"><strong>Odometer reading due.</strong> The club collects readings every four months (this round: ${round.label}). Tap "Add reading" on ${dueBikes.length === 1 ? 'your bike' : 'each bike'} below.</div>` : ''}
+    <div class="stats">
       <div class="card stat"><b>${stats.attended}</b><span>Rides this year</span></div>
-      <div class="card stat"><b>${signedUp}</b><span>Signed up</span></div>
+      <div class="card stat"><b>${signedUp}</b><span>Going to</span></div>
       <div class="card stat"><b>${bikes.length}</b><span>${bikes.length === 1 ? 'Bike' : 'Bikes'}</span></div>
     </div>
 
@@ -499,29 +604,39 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
       <div class="field"><label for="ps">Regular passenger <span class="muted">(optional)</span></label><input id="ps" name="passenger_name" value="${me.passenger_name || ''}" maxlength="80" placeholder="Your usual pillion's name"></div>
       <div class="field"><label for="pq">Passenger's mobile <span class="muted">(optional)</span></label><input id="pq" name="passenger_phone" value="${me.passenger_phone || ''}" maxlength="30" inputmode="tel"></div>
       <div class="field"><label for="en">Emergency contact name</label><input id="en" name="emergency_name" value="${me.emergency_name || ''}" maxlength="80"></div>
-      <div class="field"><label for="ep">Emergency contact number</label><input id="ep" name="emergency_phone" value="${me.emergency_phone || ''}" maxlength="30" inputmode="tel"></div>
-      <p class="muted small">Road captains can see your mobile number and HOG details on the day. Only you and the club manager can see your emergency contact.</p>
+      <div class="two-col">
+        <div class="field"><label for="er">Relationship</label><input id="er" name="emergency_relationship" value="${me.emergency_relationship || ''}" maxlength="40" placeholder="e.g. Wife"></div>
+        <div class="field"><label for="ep">Their number</label><input id="ep" name="emergency_phone" value="${me.emergency_phone || ''}" maxlength="30" inputmode="tel"></div>
+      </div>
+      <p class="muted small">On a ride, the road captain can see your mobile number and emergency contact, but only if you are checked in to that ride. Please keep them up to date.</p>
       <button class="btn primary" type="submit">Save details</button>
     </form>` : ''}
 
-    ${isManager(me.role) ? html`
-      <h2 class="h2">Club manager</h2>
-      <a class="card link-card" href="#/members"><div><p class="ride-title">Members</p><p class="muted">Approve road crew and choose road captains</p></div>
+    ${isManager(me.role) || canSetLevels(me) ? html`
+      <h2 class="h2">${isManager(me.role) ? 'Club manager' : 'Committee'}</h2>
+      ${isManager(me.role) ? html`
+      <a class="card link-card" href="#/summary"><div><p class="ride-title">Ride summaries</p><p class="muted">Attendance, sign-ups, guests, miles, incidents. Download to Excel</p></div></a>
+      <a class="card link-card" href="#/odometer"><div><p class="ride-title">Odometer round</p><p class="muted">Every bike's latest reading, who is still to send theirs</p></div></a>` : ''}
+      <a class="card link-card" href="#/members"><div><p class="ride-title">Members and levels</p><p class="muted">${isManager(me.role) ? 'Approve people, set Committee and Road captain' : 'Choose who is a Road captain'}</p></div>
         ${pending ? html`<span class="badge accent">${pending} waiting</span>` : ''}</a>
-      <a class="card link-card" href="#/reports"><div><p class="ride-title">Attendance report</p><p class="muted">Everyone on every ride, rides and miles, CSV download</p></div></a>
-      <a class="card link-card" href="#/import"><div><p class="ride-title">Import members</p><p class="muted">Upload the Membermojo list (HOG numbers, member numbers)</p></div></a>` : ''}
+      ${isManager(me.role) ? html`
+      <a class="card link-card" href="#/import-rides"><div><p class="ride-title">Import rides</p><p class="muted">Post the whole year's calendar from a spreadsheet</p></div></a>
+      <a class="card link-card" href="#/import"><div><p class="ride-title">Import members</p><p class="muted">Upload the Membermojo list</p></div></a>
+      <a class="card link-card" href="#/reports"><div><p class="ride-title">Attendance report</p><p class="muted">Rides and miles per person, CSV download</p></div></a>` : ''}` : ''}
 
     ${mode === 'demo' ? html`
       <h2 class="h2">Demo controls</h2>
       <div class="card stack">
         <p class="muted">See the app as each kind of person:</p>
-        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? roleBtn('rider') : ''}${roleBtn('captain')}${roleBtn('manager')}</div>
+        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? levelBtn('member') : ''}${RIDER_FEATURES ? levelBtn('committee_captain') : ''}${levelBtn('captain')}${levelBtn('manager')}</div>
         <button class="btn outline" type="button" data-action="demo-reset">Reset sample data</button>
       </div>` : html`
       <div class="row-actions"><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>
       <p class="muted small">Signed in as ${me.email}</p>`}
 
-    ${ui.modal?.type === 'bike' ? bikeModal(ui.modal.bike) : ''}`;
+    ${ui.modal?.type === 'bike' ? bikeModal(ui.modal.bike) : ''}
+    ${ui.modal?.type === 'reading' ? readingModal(ui.modal) : ''}
+    ${ui.modal?.type === 'photo' ? photoModal(ui.modal) : ''}`;
 }
 
 function bikeModal(b) {
@@ -536,6 +651,35 @@ function bikeModal(b) {
       </div>
       <div class="row-actions"><button class="btn primary" type="submit">Save bike</button><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>
     </form>`);
+}
+
+function readingModal(m) {
+  return modal('Odometer reading', html`
+    <p class="muted">${m.name}. Read the miles on the clock and the date you read it.</p>
+    <form class="stack" data-form="reading">
+      <input type="hidden" name="id" value="${m.id}">
+      <div class="two-col">
+        <div class="field"><label for="rr">Miles</label><input id="rr" name="reading" inputmode="numeric" pattern="[0-9,]{1,9}" maxlength="9" required autofocus autocomplete="off" placeholder="e.g. 12450"></div>
+        <div class="field"><label for="rd">Date</label><input id="rd" name="read_on" type="date" value="${m.today}" max="${m.today}" required></div>
+      </div>
+      <div class="row-actions"><button class="btn primary" type="submit">Save reading</button><button class="btn ghost" type="button" data-action="modal-close">Close</button></div>
+    </form>
+    ${m.history?.length ? html`<h3 class="label">Earlier readings</h3>
+      <ul class="history">${m.history.map((h) => html`<li><span><strong>${miles(h.reading)}</strong> <span class="muted">${niceDate(h.read_on)}</span></span>
+        <button class="link" type="button" data-action="reading-delete" data-id="${h.id}" data-bike="${m.id}" aria-label="Delete the reading of ${miles(h.reading)}">Delete</button></li>`)}</ul>` : ''}`);
+}
+
+function photoModal(m) {
+  return modal('Bike photo', html`
+    <p class="muted">${m.name}</p>
+    ${m.photo_url ? html`<img class="photo-preview" src="${m.photo_url}" alt="Photo of ${m.name}">` : html`<p class="empty">No photo yet.</p>`}
+    <div class="field"><label for="pf">${m.photo_url ? 'Choose a new photo' : 'Choose a photo'}</label>
+      <input id="pf" type="file" accept="image/*" data-change="bike-photo" data-id="${m.id}"></div>
+    <p class="muted small">Photos are shrunk on your phone before they are saved. Only you and the road captains can see them.</p>
+    <div class="row-actions">
+      ${m.photo_url ? html`<button class="btn outline danger" type="button" data-action="photo-remove" data-id="${m.id}">Remove photo</button>` : ''}
+      <button class="btn ghost" type="button" data-action="modal-close">Close</button>
+    </div>`);
 }
 
 function modal(title, body) {
@@ -561,9 +705,13 @@ export function rideFormView({ ride, members }) {
     <a class="back" href="${isNew ? '#/' : `#/ride/${r.id}`}">${icon.back} ${isNew ? 'Rides' : 'Back to ride'}</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">${isNew ? 'Post a ride' : 'Edit ride'}</h1>
+    ${isNew ? html`<p class="muted">Planning the whole year? <a href="#/import-rides">Import the calendar from a spreadsheet</a> instead.</p>` : ''}
     <form class="stack" data-form="ride" data-id="${r.id || ''}">
       <div class="field"><label for="t">Ride name</label><input id="t" name="title" value="${r.title || ''}" maxlength="120" required placeholder="e.g. Breakfast run: Ace Cafe"></div>
-      <div class="field"><label for="d">Date</label><input id="d" name="ride_date" type="date" value="${r.ride_date || ''}" required></div>
+      <div class="two-col">
+        <div class="field"><label for="d">Date</label><input id="d" name="ride_date" type="date" value="${r.ride_date || ''}" required></div>
+        <div class="field"><label for="dm">Distance (miles)</label><input id="dm" name="distance_miles" value="${r.distance_miles ?? ''}" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" placeholder="e.g. 60"></div>
+      </div>
       <fieldset class="card stack"><legend>Meet</legend>
         <div class="field"><label for="mp">Meeting place</label><input id="mp" name="meet_place" value="${r.meet_place || ''}" maxlength="200" required></div>
         <div class="field"><label for="mt">Meeting time</label><input id="mt" name="meet_time" type="time" value="${hhmm(r.meet_time)}" required></div>
@@ -579,7 +727,7 @@ export function rideFormView({ ride, members }) {
           ${captains.map((m) => html`<option value="${m.id}" ${attr(m.id === r.captain_id, 'selected')}>${m.full_name}</option>`)}
         </select></div>
       <div class="field"><label for="n">Ride notes <span class="muted">(optional)</span></label>
-        <textarea id="n" name="notes" rows="5" maxlength="2000" placeholder="Distance, stops, kit to bring…">${r.notes || ''}</textarea></div>
+        <textarea id="n" name="notes" rows="5" maxlength="2000" placeholder="Stops, kit to bring…">${r.notes || ''}</textarea></div>
       <div class="row-actions">
         ${isDraft ? html`
           <button class="btn outline" type="submit" name="intent" value="draft">Save draft</button>
@@ -589,40 +737,175 @@ export function rideFormView({ ride, members }) {
     </form>`;
 }
 
+/** The levels a person may pick for someone else. The manager can pick any; a committee member can only add or remove Road captain. */
+function levelOptions(me, m) {
+  if (isManager(me.role)) return ['member', 'committee', 'captain', 'committee_captain', 'manager'];
+  return m.committee ? ['committee', 'committee_captain'] : ['member', 'captain'];
+}
+
 export function membersView({ me, members }) {
-  const pending = members.filter((m) => !m.approved);
+  const pending = isManager(me.role) ? members.filter((m) => !m.approved) : [];
   const active = members.filter((m) => m.approved);
+  const crew = active.filter((m) => m.role === 'captain' || m.role === 'manager').length;
+  const committee = active.filter((m) => m.committee).length;
   return html`
-    <a class="back" href="#/garage">${icon.back} Garage</a>
-    <p class="eyebrow">Club manager</p>
-    <h1 class="title">Members</h1>
+    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <p class="eyebrow">${isManager(me.role) ? 'Club manager' : 'Committee'}</p>
+    <h1 class="title">Members and levels</h1>
+    <p class="muted">${isManager(me.role) ? 'Set each person\'s level.' : 'You can make someone a Road captain, or take it away.'} ${plural(crew, 'person is', 'people are')} road crew and ${plural(committee, 'person is', 'people are')} on the committee.</p>
+    <div class="field"><label class="visually-hidden" for="msearch">Search members</label>
+      <input id="msearch" type="search" placeholder="Search by name" data-input="member-search" autocomplete="off"></div>
     ${pending.length ? html`
       <h2 class="h2">Waiting for approval</h2>
       <div class="stack">${pending.map((m) => html`
         <div class="card split"><div><p class="ride-title">${m.full_name || 'New member'}</p><p class="muted">Signed up, not yet approved</p></div>
           <button class="btn primary small" type="button" data-action="approve" data-id="${m.id}">Approve</button></div>`)}</div>` : ''}
     <h2 class="h2">Club members <span class="muted">(${active.length})</span></h2>
-    <div class="stack">${active.map((m) => html`
-      <div class="card split">
+    <div class="stack" id="member-list">${active.map((m) => {
+      const opts = levelOptions(me, m);
+      const locked = m.role === 'manager' && !isManager(me.role) || (isManager(me.role) && m.id === me.id);
+      return html`
+      <div class="card split member-row" data-search="${`${m.full_name} ${m.road_name || ''}`.toLowerCase()}">
         <div><p class="ride-title">${m.full_name}${m.id === me.id ? ' (you)' : ''}</p><p class="muted">${m.road_name ? `“${m.road_name}”` : 'No road name'}</p></div>
-        <div class="field compact"><label class="visually-hidden" for="role-${m.id}">Role for ${m.full_name}</label>
-          <select id="role-${m.id}" data-change="role" data-id="${m.id}" ${attr(m.id === me.id, 'disabled')}>
-            ${['rider', 'captain', 'manager'].map((role) => html`<option value="${role}" ${attr(m.role === role, 'selected')}>${ROLE_LABEL[role]}</option>`)}
+        <div class="field compact"><label class="visually-hidden" for="role-${m.id}">Level for ${m.full_name}</label>
+          <select id="role-${m.id}" data-change="level" data-id="${m.id}" ${attr(locked, 'disabled')}>
+            ${opts.map((lv) => html`<option value="${lv}" ${attr(levelOf(m) === lv, 'selected')}>${LEVELS[lv]}</option>`)}
           </select></div>
-      </div>`)}</div>`;
+      </div>`;
+    })}</div>
+    <p class="empty" id="member-none" hidden>No match.</p>`;
 }
 
 // ---------------------------------------------------------------------------
-// Manager: attendance report and member import
+// Manager: ride summaries, odometer round, attendance report, imports
 // ---------------------------------------------------------------------------
+
+export function summaryView({ rows, from, to, incidentCount }) {
+  const sum = (k) => rows.reduce((n, r) => n + Number(r[k] || 0), 0);
+  const card = (r) => {
+    const p = dateParts(r.ride_date);
+    const future = r.ride_date > todayStr();
+    return html`
+    <a class="card sum-card" href="#/summary/${r.ride_id}">
+      <div class="ride-top">
+        <div class="datebox" aria-hidden="true"><span class="mon">${p.mon}</span><span class="day">${p.day}</span><span class="dow">${p.dow}</span></div>
+        <div class="ride-main">
+          <p class="ride-title">${r.title}</p>
+          <span class="visually-hidden">${longDate(r.ride_date)}</span>
+          ${r.status === 'cancelled' ? html`<span class="badge danger">Cancelled</span>` : ''}
+          ${r.incidents ? html`<span class="badge danger">${plural(r.incidents, 'incident', 'incidents')}</span>` : ''}
+          ${future ? html`<span class="badge">Upcoming</span>` : !r.register_closed ? html`<span class="badge">Register open</span>` : ''}
+          <dl class="nums">
+            <div><dt>Said going</dt><dd>${r.pre_registered}</dd></div>
+            <div><dt>Came</dt><dd>${r.riders}</dd></div>
+            <div><dt>Walk-ups</dt><dd>${r.walk_ins}</dd></div>
+            <div><dt>Guests</dt><dd>${r.guests}</dd></div>
+            <div><dt>Pillions</dt><dd>${r.pillions}</dd></div>
+            <div><dt>Miles</dt><dd>${r.distance_miles ?? '·'}</dd></div>
+          </dl>
+        </div>
+      </div>
+    </a>`;
+  };
+  return html`
+    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <p class="eyebrow">Club manager</p>
+    <h1 class="title">Ride summaries</h1>
+    <form class="card stack" data-form="summary-range">
+      <div class="two-col">
+        <div class="field"><label for="sf">From</label><input id="sf" name="from" type="date" value="${from}" required></div>
+        <div class="field"><label for="st">To</label><input id="st" name="to" type="date" value="${to}" required></div>
+      </div>
+      <div class="row-actions">
+        <button class="btn outline" type="submit">Show</button>
+        <button class="btn outline" type="button" data-action="range-year">This year</button>
+        <button class="btn outline" type="button" data-action="range-all">Last 12 months</button>
+      </div>
+    </form>
+    <div class="stats stats-4">
+      <div class="card stat"><b>${rows.length}</b><span>Rides</span></div>
+      <div class="card stat"><b>${num(sum('total_people'))}</b><span>People</span></div>
+      <div class="card stat"><b>${num(sum('rider_miles'))}</b><span>Rider miles</span></div>
+      <div class="card stat"><b>${num(incidentCount)}</b><span>Incidents</span></div>
+    </div>
+    <div class="row-actions">
+      <button class="btn primary" type="button" data-action="xlsx-master" ${attr(!rows.length, 'disabled')}>Download everything (Excel)</button>
+    </div>
+    <p class="muted small">The Excel file has one sheet of rides, one sheet with a row for every person on every ride (ready to paste into your master sheet), and one for incidents. Rider miles are the ride distance times the number of riders.</p>
+    ${rows.length ? html`<div class="stack">${rows.map(card)}</div>` : html`<p class="empty">No rides between those dates.</p>`}`;
+}
+
+export function rideSummaryView({ reg, summary }) {
+  const { ride, rows, incidents = [] } = reg;
+  const s = summary;
+  const stat = (n, label) => html`<div class="card stat"><b>${num(n)}</b><span>${label}</span></div>`;
+  return html`
+    <a class="back" href="#/summary">${icon.back} Ride summaries</a>
+    <p class="eyebrow">${longDate(ride.ride_date)}</p>
+    <h1 class="title">${ride.title}</h1>
+    <p class="muted">${ride.captain_name ? `Road captain ${ride.captain_name} · ` : ''}${ride.distance_miles ? `${num(ride.distance_miles)} miles` : 'Distance not recorded'}${ride.register_closed ? '' : ' · register still open'}</p>
+    <div class="stats stats-3">
+      ${stat(s.pre_registered, 'Said going')}${stat(s.riders, 'Riders')}${stat(s.pillions, 'Pillions')}
+      ${stat(s.pre_registered_attended, 'Going and came')}${stat(s.no_shows, 'Said going, did not come')}${stat(s.declined, "Said can't")}
+      ${stat(s.walk_ins, 'Members, not signed up')}${stat(s.guests, 'Guests')}${stat(s.rider_miles, 'Rider miles')}
+    </div>
+    <h2 class="h2">Who was there <span class="muted">(${s.total_people})</span></h2>
+    ${rows.some((r) => r.checkin) ? html`<div class="table-wrap"><table class="report">
+      <thead><tr><th scope="col">Name</th><th scope="col">Bike</th><th scope="col" class="num">Miles</th></tr></thead>
+      <tbody>${rows.filter((r) => r.checkin).map((r) => html`<tr>
+        <th scope="row">${r.name}${r.guest ? html` <span class="badge">Guest</span>` : r.signed_up ? '' : html` <span class="badge">Walk-up</span>`}${r.pillion?.checked ? html`<br><span class="muted small">${icon.pillion} ${r.pillion.name}</span>` : ''}</th>
+        <td>${r.bike_label || '·'}</td><td class="num">${r.miles != null ? num(r.miles) : '·'}</td></tr>`)}</tbody>
+    </table></div>` : html`<p class="empty">Nobody was checked in.</p>`}
+    ${rows.some((r) => r.signed_up && !r.checkin) ? html`<h2 class="h2">Said going, did not come</h2>
+      <ul class="chips">${rows.filter((r) => r.signed_up && !r.checkin).map((r) => html`<li class="chip">${r.name}</li>`)}</ul>` : ''}
+    <h2 class="h2">Incidents <span class="muted">(${incidents.length})</span></h2>
+    ${incidents.length ? html`<ul class="stack">${incidents.map((i) => html`<li class="card incident">
+      <p><span class="badge ${i.kind === 'accident' || i.kind === 'medical' ? 'danger' : ''}">${INCIDENT_KINDS[i.kind] || 'Other'}</span> ${i.people ? html`<strong>${i.people}</strong>` : ''}</p>
+      <p class="pre">${i.description}</p>
+      <p class="muted small">${i.reported_by_name ? `Reported by ${i.reported_by_name}` : ''}</p></li>`)}</ul>` : html`<p class="muted">None reported.</p>`}
+    <div class="row-actions"><a class="btn outline" href="#/checkin/${ride.id}">Open the register</a></div>`;
+}
+
+export function odometerView({ report, round, rounds, filter }) {
+  const done = report.rows.filter((r) => r.status === 'done').length;
+  const due = report.rows.filter((r) => r.status !== 'done').length;
+  const pct = report.rows.length ? Math.round((done / report.rows.length) * 100) : 0;
+  const fpill = (key, label) => html`<button type="button" class="pill ${filter === key ? 'on' : ''}" data-action="odo-filter" data-filter="${key}" aria-pressed="${(filter === key) ? 'true' : 'false'}">${label}</button>`;
+  return html`
+    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <p class="eyebrow">Club manager</p>
+    <h1 class="title">Odometer round</h1>
+    <p class="muted">Each member adds readings from their own log-in. A bike counts as done when it has a reading dated inside the round.</p>
+    <div class="field"><label for="round">Round</label>
+      <select id="round" data-change="odo-round">${rounds.map((r) => html`<option value="${r.from}" ${attr(r.from === round.from, 'selected')}>${r.label}</option>`)}</select></div>
+    <div class="stats stats-3">
+      <div class="card stat"><b>${done}</b><span>Done</span></div>
+      <div class="card stat"><b>${due}</b><span>Still to send</span></div>
+      <div class="card stat"><b>${report.noBike.length}</b><span>No bike listed</span></div>
+    </div>
+    <div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
+    <p class="muted small">${pct}% of listed bikes are done. ${plural(report.noLogin.length, 'member has', 'members have')} no log-in yet, so they cannot send readings.</p>
+    <div class="row-actions">
+      <button class="btn primary" type="button" data-action="xlsx-odometer" ${attr(!report.rows.length, 'disabled')}>Download (Excel)</button>
+    </div>
+    ${report.rows.length ? html`
+      <div class="pills" role="group" aria-label="Show">${fpill('all', 'All bikes')}${fpill('due', 'Still to send')}${fpill('done', 'Done')}</div>
+      <ul class="odo-list" id="odo-list">${report.rows.map((r) => html`<li class="card odo-row ${r.status === 'done' ? 'is-done' : ''}" data-state="${r.status === 'done' ? 'done' : 'due'}">
+        <div><p class="reg-name">${r.member_name}</p><p class="muted small">${r.bike} · <span class="plate-text">${r.reg}</span></p></div>
+        <div class="odo-r">${r.reading != null ? html`<strong>${miles(r.reading)}</strong><span class="muted small">${niceDate(r.read_on)}</span>` : html`<span class="muted">No reading</span>`}
+          ${r.status === 'done' ? html`<span class="badge ok">Done</span>` : html`<span class="badge danger">${r.status === 'none' ? 'Never' : 'Due'}</span>`}</div>
+      </li>`)}</ul>` : html`<p class="empty">No bikes have been added yet.</p>`}
+    ${report.noBike.length ? html`<details class="notice"><summary>${plural(report.noBike.length, 'member has', 'members have')} a log-in but no bike listed</summary><ul>${report.noBike.map((m) => html`<li>${m.name}${m.member_number ? ` (${m.member_number})` : ''}</li>`)}</ul></details>` : ''}
+    ${report.noLogin.length ? html`<details class="notice"><summary>${plural(report.noLogin.length, 'member has', 'members have')} not logged in yet</summary><ul>${report.noLogin.slice(0, 300).map((m) => html`<li>${m.name} (${m.member_number})</li>`)}</ul></details>` : ''}`;
+}
 
 export function reportsView({ rows, from, to }) {
   const totals = summariseAttendance(rows);
   const rideCount = new Set(rows.map((r) => r.ride_id)).size;
   const people = totals.length;
-  const miles = totals.reduce((n, p) => n + p.miles, 0);
+  const odoMiles = totals.reduce((n, p) => n + p.miles, 0);
   return html`
-    <a class="back" href="#/garage">${icon.back} Garage</a>
+    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">Attendance</h1>
     <p class="muted">Everyone who was actually checked in, riders and pillions. Sign-ups don't count, only the road captains' register does.</p>
@@ -636,7 +919,7 @@ export function reportsView({ rows, from, to }) {
     <div class="stats stats-flat">
       <div class="card stat"><b>${rideCount}</b><span>Rides</span></div>
       <div class="card stat"><b>${people}</b><span>People</span></div>
-      <div class="card stat"><b>${miles.toLocaleString('en-GB')}</b><span>Miles logged</span></div>
+      <div class="card stat"><b>${odoMiles.toLocaleString('en-GB')}</b><span>Odometer miles</span></div>
     </div>
     <div class="row-actions">
       <button class="btn primary" type="button" data-action="csv-attendance" ${attr(!rows.length, 'disabled')}>Download every attendee (CSV)</button>
@@ -650,31 +933,59 @@ export function reportsView({ rows, from, to }) {
           <th scope="row">${p.name}${p.guest ? html` <span class="badge">Guest</span>` : ''}${p.pillionOnly ? html` <span class="badge">Pillion</span>` : ''}</th>
           <td class="num">${p.rides}</td><td class="num">${p.miles ? p.miles.toLocaleString('en-GB') : '·'}</td></tr>`)}</tbody>
       </table></div>
-      <p class="muted small">Miles come from the odometer readings road captains enter. Pillions are matched by name, so the same spelling counts as the same person.</p>`
+      <p class="muted small">Miles here come from the odometer readings road captains enter. Pillions are matched by name, so the same spelling counts as the same person.</p>`
       : html`<p class="empty">No one was checked in between those dates.</p>`}`;
 }
 
 export function importView({ parsed, text, result }) {
-  const sample = 'Member number,Name,Email,Mobile,HOG number,HOG expiry';
+  const sample = 'First name,Last name,HOG number,HOG Expiry,Mobile number,Email,...';
   return html`
-    <a class="back" href="#/garage">${icon.back} Garage</a>
+    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">Import members</h1>
     <p class="muted">Export your member list from Membermojo as a CSV file and upload it here. Run it again whenever the list changes: existing members are updated, nobody is duplicated.</p>
-    <div class="notice">Each person links their account by entering their <strong>member number</strong> and signing in with the <strong>same email</strong> as on this list. The list is only visible to you, and the app never shows it to anyone else.</div>
+    <div class="notice">${RIDER_FEATURES ? html`Each person links their account by entering their <strong>HOG number</strong> (or member number) and signing in with the <strong>same email</strong> as on this list.` : html`Road captains search this list to check riders in.`}
+      The list is only visible to you. Date of birth, address and photo are never stored.</div>
     ${result ? html`<div class="notice" role="status"><strong>Done.</strong> ${plural(result.added, 'member', 'members')} added, ${result.updated} updated${result.skipped ? `, ${result.skipped} skipped` : ''}.</div>` : ''}
     <div class="field"><label for="csvfile">Choose the CSV file</label><input id="csvfile" type="file" accept=".csv,text/csv,text/plain" data-change="import-file"></div>
     <div class="field"><label for="csvtext">…or paste it here</label>
       <textarea id="csvtext" rows="5" data-change="import-text" placeholder="${sample}">${text || ''}</textarea></div>
-    <p class="muted small">Needed columns: member number, name (or first and last name), email. Optional: mobile, HOG number, HOG expiry. Column names are matched automatically.</p>
+    <div class="field"><label for="numsrc">Which column is the member number?</label>
+      <select id="numsrc" data-change="import-number">${Object.entries(NUMBER_SOURCES).map(([k, label]) => html`<option value="${k}" ${attr((parsed?.numberFrom || 'auto') === k, 'selected')}>${label}</option>`)}</select>
+      <p class="muted small">Membermojo's list has no member number column of its own, so the HOG number is used. Members without one use their Membermojo ID.</p></div>
     ${parsed?.missing?.length ? html`<div class="notice danger" role="alert">Couldn't find a column for: ${parsed.missing.join(', ')}. Check the header row of your file.</div>` : ''}
     ${parsed?.members?.length ? html`
       <h2 class="h2">Preview <span class="muted">(${plural(parsed.members.length, 'member', 'members')})</span></h2>
       <div class="table-wrap"><table class="report">
-        <thead><tr><th scope="col">No.</th><th scope="col">Name</th><th scope="col">HOG</th></tr></thead>
-        <tbody>${parsed.members.slice(0, 6).map((m) => html`<tr><td>${m.member_number}</td><th scope="row">${m.full_name || '·'}</th><td>${m.hog_number || '·'}${m.hog_expiry ? html`<br><span class="muted small">${niceDate(m.hog_expiry)}</span>` : ''}</td></tr>`)}</tbody>
+        <thead><tr><th scope="col">Member no.</th><th scope="col">Name</th><th scope="col">Emergency</th></tr></thead>
+        <tbody>${parsed.members.slice(0, 6).map((m) => html`<tr><td>${m.member_number}</td><th scope="row">${m.full_name || '·'}${m.hog_expiry ? html`<br><span class="muted small">HOG to ${niceDate(m.hog_expiry)}</span>` : ''}</th><td>${m.emergency_name ? `${m.emergency_name}` : html`<span class="muted">·</span>`}</td></tr>`)}</tbody>
       </table></div>
       ${parsed.members.length > 6 ? html`<p class="muted small">…and ${parsed.members.length - 6} more.</p>` : ''}
       ${parsed.problems.length ? html`<details class="notice"><summary>${plural(parsed.problems.length, 'thing to check', 'things to check')}</summary><ul>${parsed.problems.slice(0, 30).map((p) => html`<li>${p}</li>`)}</ul></details>` : ''}
       <button class="btn primary block" type="button" data-action="import-go">Import ${plural(parsed.members.length, 'member', 'members')}</button>` : ''}`;
+}
+
+export function importRidesView({ parsed, text, result, template }) {
+  return html`
+    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <p class="eyebrow">Club manager</p>
+    <h1 class="title">Import rides</h1>
+    <p class="muted">Rides are planned a year ahead, so post them all at once. Put them in a spreadsheet, save it as CSV and upload it. Rides on the same date with the same name are skipped, so it is safe to run again.</p>
+    <p><button class="link" type="button" data-action="rides-template">Download an example file</button></p>
+    ${result ? html`<div class="notice" role="status"><strong>Done.</strong> ${plural(result.added, 'ride', 'rides')} posted${result.skipped ? `, ${result.skipped} skipped because they were already there` : ''}.</div>` : ''}
+    <div class="field"><label for="rfile">Choose the CSV file</label><input id="rfile" type="file" accept=".csv,text/csv,text/plain" data-change="rides-file"></div>
+    <div class="field"><label for="rtext">…or paste it here</label>
+      <textarea id="rtext" rows="5" data-change="rides-text" placeholder="${template}">${text || ''}</textarea></div>
+    <p class="muted small">Needed columns: ride name, date, meeting place, meeting time, finish place. Optional: miles, notes, end time.</p>
+    ${parsed?.missing?.length ? html`<div class="notice danger" role="alert">Couldn't find a column for: ${parsed.missing.join(', ')}.</div>` : ''}
+    ${parsed?.rides?.length ? html`
+      <h2 class="h2">Preview <span class="muted">(${plural(parsed.rides.length, 'ride', 'rides')})</span></h2>
+      <div class="table-wrap"><table class="report">
+        <thead><tr><th scope="col">Date</th><th scope="col">Ride</th><th scope="col" class="num">Miles</th></tr></thead>
+        <tbody>${parsed.rides.slice(0, 8).map((r) => html`<tr><td>${niceDate(r.ride_date)}</td><th scope="row">${r.title}<br><span class="muted small">${r.meet_time} ${r.meet_place}</span></th><td class="num">${r.distance_miles ?? '·'}</td></tr>`)}</tbody>
+      </table></div>
+      ${parsed.rides.length > 8 ? html`<p class="muted small">…and ${parsed.rides.length - 8} more.</p>` : ''}
+      ${parsed.problems.length ? html`<details class="notice" open><summary>${plural(parsed.problems.length, 'thing to check', 'things to check')}</summary><ul>${parsed.problems.slice(0, 30).map((p) => html`<li>${p}</li>`)}</ul></details>` : ''}
+      <button class="btn primary block" type="button" data-action="rides-go">Post ${plural(parsed.rides.length, 'ride', 'rides')}</button>`
+      : parsed?.problems?.length ? html`<details class="notice" open><summary>${plural(parsed.problems.length, 'thing to check', 'things to check')}</summary><ul>${parsed.problems.slice(0, 30).map((p) => html`<li>${p}</li>`)}</ul></details>` : ''}`;
 }
