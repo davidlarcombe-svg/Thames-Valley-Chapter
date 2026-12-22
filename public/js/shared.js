@@ -20,17 +20,21 @@ function riderFeaturesOn() {
 }
 export const RIDER_FEATURES = riderFeaturesOn();
 
-export const ROLE_LABEL = { rider: 'Member', captain: 'Road captain', manager: 'Club manager' };
-export const isStaff = (role) => role === 'captain' || role === 'manager';
+export const ROLE_LABEL = { rider: 'Member', captain: 'Road captain', head_captain: 'Head road captain', manager: 'Club manager' };
+export const isStaff = (role) => role === 'captain' || role === 'head_captain' || role === 'manager';
+/** Head road captain and club manager: ride summaries, review flags and ride downloads. */
+export const isReviewer = (role) => role === 'head_captain' || role === 'manager';
 export const isManager = (role) => role === 'manager';
 
 /** Member levels. The database keeps a role (rider / captain / manager) and a committee flag; this is how they read together. */
 export const LEVELS = {
-  member: 'Member', committee: 'Committee', captain: 'Road captain', committee_captain: 'Committee + Road captain', manager: 'Club manager',
+  member: 'Member', committee: 'Committee', captain: 'Road captain', committee_captain: 'Committee + Road captain',
+  head_captain: 'Head road captain', committee_head_captain: 'Committee + Head road captain', manager: 'Club manager',
 };
 export function levelOf(p) {
   if (p?.role === 'manager') return 'manager';
   if (p?.role === 'captain') return p.committee ? 'committee_captain' : 'captain';
+  if (p?.role === 'head_captain') return p.committee ? 'committee_head_captain' : 'head_captain';
   return p?.committee ? 'committee' : 'member';
 }
 export const levelLabel = (p) => LEVELS[levelOf(p)];
@@ -254,3 +258,11 @@ export function latestReadings(readings) {
   }
   return best;
 }
+
+/** Level name -> what is stored: { role, committee }. */
+export function levelToRole(level) {
+  const role = { captain: 'captain', committee_captain: 'captain', head_captain: 'head_captain', committee_head_captain: 'head_captain', manager: 'manager' }[level] || 'rider';
+  return { role, committee: ['committee', 'committee_captain', 'committee_head_captain'].includes(level) };
+}
+/** A finished ride the head road captain or manager has not looked at yet. */
+export const isNewToReview = (r) => !!r.register_closed && !r.reviewed_at && r.status !== 'cancelled';

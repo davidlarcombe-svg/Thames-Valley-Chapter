@@ -1,7 +1,7 @@
 // Demo data store: everything lives in this browser (localStorage), nothing is sent anywhere.
 // It lets the site be shown to people before the real database is connected.
 import {
-  RIDER_FEATURES, todayStr, addDays, bikeLabel, buildRegister, registerCounts, latestReadings,
+  RIDER_FEATURES, todayStr, addDays, bikeLabel, buildRegister, registerCounts, latestReadings, levelToRole,
 } from './shared.js';
 
 const KEY = RIDER_FEATURES ? 'tvc-demo-v5-full' : 'tvc-demo-v5';
@@ -59,6 +59,7 @@ function seed() {
     id, title, ride_date: d(n), meet_place, meet_time, meet_detail: extra.meet_detail || '',
     end_place, end_time, end_detail: extra.end_detail || '', notes: extra.notes || '', distance_miles: extra.miles ?? null,
     captain_id, status: extra.status || 'published', register_closed: !!extra.closed, created_at: id,
+    finished_at: extra.closed ? `${d(n)}T13:00:00Z` : null, reviewed_at: extra.reviewed ? `${d(n + 1)}T09:00:00Z` : null, reviewed_by: extra.reviewed ? 'm-chris' : null,
   });
   const rides = [
     ride('r-today', 0, 'Chapter meet-up: Windsor', 'Alexandra Gardens, Windsor', '10:00', 'Windsor Great Park', '12:30', 'm-mark',
@@ -71,7 +72,7 @@ function seed() {
       { miles: 85, meet_detail: 'Westbound side, by the fuel station', end_detail: 'Mill Meadows car park', notes: 'Mostly A-roads. Coffee stop at Lambourn.' }),
     ride('r-draft', 40, 'Spring opener (draft)', 'Reading Services, M4 eastbound', '09:00', 'Brighton seafront', '12:30', null, { miles: 118, status: 'draft', notes: 'Not announced yet.' }),
     ride('r-p1', -9, 'Autumn leaves to Marlow', 'Reading Services, M4 eastbound', '09:00', 'Marlow', '12:00', 'm-sarah', { miles: 64, closed: true }),
-    ride('r-p2', -23, 'Christmas lights run', 'Alexandra Gardens, Windsor', '18:00', 'Windsor Castle', '20:30', 'm-mark', { miles: 31, closed: true }),
+    ride('r-p2', -23, 'Christmas lights run', 'Alexandra Gardens, Windsor', '18:00', 'Windsor Castle', '20:30', 'm-mark', { miles: 31, closed: true, reviewed: true }),
   ];
   // The rest of the year ahead, as the manager would have planned it
   [
@@ -158,7 +159,7 @@ function seed() {
     { member_number: 'TV204', full_name: 'Anita Shah', email: '', mobile: '07700 900644', hog_number: 'H110901', hog_expiry: d(210), member_status: 'Active', emergency_name: 'Raj Shah', emergency_relationship: 'Brother', emergency_phone: '07700 900645', first_aid: '', advanced_rider: '' },
     { member_number: 'TV205', full_name: 'Debbie Cross', email: '', mobile: '07700 900655', hog_number: '', hog_expiry: '', member_status: 'Active', emergency_name: '', emergency_relationship: '', emergency_phone: '', first_aid: '', advanced_rider: '' },
   ];
-  return { v: 3, seededOn: t, members, bikes, rides, signups, checkins, directory, readings, incidents };
+  return { v: 4, seededOn: t, members, bikes, rides, signups, checkins, directory, readings, incidents };
 }
 
 export function createDemoStore() {
@@ -169,7 +170,7 @@ export function createDemoStore() {
     try {
       const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
       // Re-seed after three weeks so the sample rides never look out of date.
-      if (saved && saved.v === 3 && saved.seededOn >= addDays(todayStr(), -21)) return saved;
+      if (saved && saved.v === 4 && saved.seededOn >= addDays(todayStr(), -21)) return saved;
     } catch { /* private mode or corrupt data: start fresh */ }
     return seed();
   }
@@ -180,7 +181,8 @@ export function createDemoStore() {
   const me = () => member(ME);
   const nameOf = (id) => member(id)?.full_name || '';
   const isMgr = () => me().role === 'manager';
-  const staffNow = () => me().role === 'captain' || me().role === 'manager';
+  const isRev = () => me().role === 'manager' || me().role === 'head_captain';
+  const staffNow = () => ['captain', 'head_captain', 'manager'].includes(me().role);
   const goingOf = (rideId) => db.signups.filter((s) => s.ride_id === rideId && s.status !== 'not_going');
 
   function decorate(r) {
@@ -226,6 +228,7 @@ export function createDemoStore() {
       riders: riders.length, pillions: cis.length - riders.length, members: members.length, walk_ins: members.length - attended.length,
       guests: riders.length - members.length, total_people: cis.length, rider_miles: (r.distance_miles || 0) * riders.length,
       incidents: db.incidents.filter((i) => i.ride_id === r.id).length,
+      finished_at: r.finished_at || null, reviewed_at: r.reviewed_at || null, reviewed_by_name: r.reviewed_by ? nameOf(r.reviewed_by) : '',
     };
   }
 
@@ -387,10 +390,10 @@ export function createDemoStore() {
       const target = member(id);
       const mgr = isMgr();
       if (!mgr && !me().committee) throw new Error('Only the club manager or a committee member can change levels');
-      const role = { captain: 'captain', committee_captain: 'captain', manager: 'manager' }[level] || 'rider';
-      const committee = level === 'committee' || level === 'committee_captain';
+      const { role, committee } = levelToRole(level);
       if (!mgr) {
         if (target.role === 'manager') throw new Error('Only the club manager can change the manager');
+        if (target.role === 'head_captain' || role === 'head_captain') throw new Error('Only the club manager can change the head road captain');
         if (level === 'manager' || committee !== !!target.committee) throw new Error('Committee members can only make someone a road captain, or take it away');
       }
       if (id === ME && mgr && level !== 'manager') throw new Error('You cannot remove your own manager access');
@@ -480,7 +483,14 @@ export function createDemoStore() {
       if (distance != null && (distance < 0 || distance > 2000)) throw new Error('Distance must be between 0 and 2000 miles');
       r.register_closed = true;
       if (distance != null) r.distance_miles = distance;
+      r.finished_at = new Date().toISOString(); r.reviewed_at = null; r.reviewed_by = null;
       save();
+    },
+    /** Head road captain or manager: mark a finished ride as looked at (or new again). */
+    async markReviewed(rideId, reviewed = true) {
+      if (!isRev()) throw new Error("You don't have permission to do that.");
+      const r = db.rides.find((x) => x.id === rideId);
+      r.reviewed_at = reviewed ? new Date().toISOString() : null; r.reviewed_by = reviewed ? ME : null; save();
     },
     async addIncident(rideId, { kind, people, description }) {
       if (!String(description || '').trim()) throw new Error('Say what happened');
@@ -523,12 +533,12 @@ export function createDemoStore() {
       return out.sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.ride_title.localeCompare(b.ride_title) || a.name.localeCompare(b.name));
     },
     async rideSummaries(from, to) {
-      if (!isMgr()) throw new Error("You don't have permission to do that.");
+      if (!isRev()) throw new Error("You don't have permission to do that.");
       return db.rides.filter((r) => r.status !== 'draft' && r.ride_date >= from && r.ride_date <= to)
         .sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.title.localeCompare(b.title)).map(summarise);
     },
     async listIncidents(from, to) {
-      if (!isMgr()) throw new Error("You don't have permission to do that.");
+      if (!isRev()) throw new Error("You don't have permission to do that.");
       return db.incidents.map((i) => ({ ...i, ride: db.rides.find((r) => r.id === i.ride_id), reported_by_name: nameOf(i.reported_by) }))
         .filter((i) => i.ride && i.ride.ride_date >= from && i.ride.ride_date <= to)
         .map((i) => ({ id: i.id, ride_id: i.ride_id, ride_date: i.ride.ride_date, ride_title: i.ride.title, kind: i.kind, people: i.people, description: i.description, reported_by_name: i.reported_by_name, created_at: i.created_at }))
@@ -573,8 +583,7 @@ export function createDemoStore() {
     demo: {
       setLevel(level) {
         const m = me();
-        m.role = { captain: 'captain', committee_captain: 'captain', manager: 'manager' }[level] || 'rider';
-        m.committee = level === 'committee' || level === 'committee_captain';
+        Object.assign(m, levelToRole(level));
         save();
       },
       reset() { db = seed(); save(); },

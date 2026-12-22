@@ -1,7 +1,7 @@
 // Every screen is a plain function that turns data into HTML. No data fetching in here.
 import { html, raw, icon, dateParts, longDate, shortDate } from './ui.js';
 import {
-  RIDER_FEATURES, isStaff, isManager, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance,
+  RIDER_FEATURES, isStaff, isManager, isReviewer, isNewToReview, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance,
   LEVELS, levelOf, levelLabel, canSetLevels, roundOf, recentRounds, groupByMonth, INCIDENT_KINDS,
 } from './shared.js';
 import { NUMBER_SOURCES } from './csv.js';
@@ -535,7 +535,7 @@ export function directoryResults(list, q, done) {
 // Garage (profile, bikes, odometer)
 // ---------------------------------------------------------------------------
 
-export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
+export function garageView({ me, bikes, stats, signedUp, pending, mode, newToReview = 0 }, ui) {
   const round = roundOf(todayStr());
   const dueBikes = bikes.filter((b) => !b.last_reading || b.last_reading.read_on < round.from);
   const bike = (b) => {
@@ -612,13 +612,15 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
       <button class="btn primary" type="submit">Save details</button>
     </form>` : ''}
 
-    ${isManager(me.role) || canSetLevels(me) ? html`
-      <h2 class="h2">${isManager(me.role) ? 'Club manager' : 'Committee'}</h2>
+    ${isReviewer(me.role) || canSetLevels(me) ? html`
+      <h2 class="h2">${isManager(me.role) ? 'Club manager' : isReviewer(me.role) ? 'Head road captain' : 'Committee'}</h2>
+      ${isReviewer(me.role) ? html`
+      <a class="card link-card" href="#/summary"><div><p class="ride-title">Ride summaries</p><p class="muted">Finished rides: attendance, guests, miles, incidents. Download to Excel</p></div>
+        ${newToReview ? html`<span class="badge accent">${newToReview} new</span>` : ''}</a>` : ''}
       ${isManager(me.role) ? html`
-      <a class="card link-card" href="#/summary"><div><p class="ride-title">Ride summaries</p><p class="muted">Attendance, sign-ups, guests, miles, incidents. Download to Excel</p></div></a>
       <a class="card link-card" href="#/odometer"><div><p class="ride-title">Odometer round</p><p class="muted">Every bike's latest reading, who is still to send theirs</p></div></a>` : ''}
-      <a class="card link-card" href="#/members"><div><p class="ride-title">Members and levels</p><p class="muted">${isManager(me.role) ? 'Approve people, set Committee and Road captain' : 'Choose who is a Road captain'}</p></div>
-        ${pending ? html`<span class="badge accent">${pending} waiting</span>` : ''}</a>
+      ${canSetLevels(me) ? html`<a class="card link-card" href="#/members"><div><p class="ride-title">Members and levels</p><p class="muted">${isManager(me.role) ? 'Approve people, set Committee and Road captain' : 'Choose who is a Road captain'}</p></div>
+        ${pending ? html`<span class="badge accent">${pending} waiting</span>` : ''}</a>` : ''}
       ${isManager(me.role) ? html`
       <a class="card link-card" href="#/import-rides"><div><p class="ride-title">Import rides</p><p class="muted">Post the whole year's calendar from a spreadsheet</p></div></a>
       <a class="card link-card" href="#/import"><div><p class="ride-title">Import members</p><p class="muted">Upload the Membermojo list</p></div></a>
@@ -628,7 +630,7 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode }, ui) {
       <h2 class="h2">Demo controls</h2>
       <div class="card stack">
         <p class="muted">See the app as each kind of person:</p>
-        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? levelBtn('member') : ''}${RIDER_FEATURES ? levelBtn('committee_captain') : ''}${levelBtn('captain')}${levelBtn('manager')}</div>
+        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? levelBtn('member') : ''}${RIDER_FEATURES ? levelBtn('committee_captain') : ''}${levelBtn('captain')}${levelBtn('head_captain')}${levelBtn('manager')}</div>
         <button class="btn outline" type="button" data-action="demo-reset">Reset sample data</button>
       </div>` : html`
       <div class="row-actions"><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>
@@ -739,20 +741,20 @@ export function rideFormView({ ride, members }) {
 
 /** The levels a person may pick for someone else. The manager can pick any; a committee member can only add or remove Road captain. */
 function levelOptions(me, m) {
-  if (isManager(me.role)) return ['member', 'committee', 'captain', 'committee_captain', 'manager'];
+  if (isManager(me.role)) return ['member', 'committee', 'captain', 'committee_captain', 'head_captain', 'committee_head_captain', 'manager'];
   return m.committee ? ['committee', 'committee_captain'] : ['member', 'captain'];
 }
 
 export function membersView({ me, members }) {
   const pending = isManager(me.role) ? members.filter((m) => !m.approved) : [];
   const active = members.filter((m) => m.approved);
-  const crew = active.filter((m) => m.role === 'captain' || m.role === 'manager').length;
+  const crew = active.filter((m) => isStaff(m.role)).length;
   const committee = active.filter((m) => m.committee).length;
   return html`
     <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
     <p class="eyebrow">${isManager(me.role) ? 'Club manager' : 'Committee'}</p>
     <h1 class="title">Members and levels</h1>
-    <p class="muted">${isManager(me.role) ? 'Set each person\'s level.' : 'You can make someone a Road captain, or take it away.'} ${plural(crew, 'person is', 'people are')} road crew and ${plural(committee, 'person is', 'people are')} on the committee.</p>
+    <p class="muted">${isManager(me.role) ? 'Set each person\'s level. The head road captain gets ride summaries and downloads.' : 'You can make someone a Road captain, or take it away.'} ${plural(crew, 'person is', 'people are')} road crew and ${plural(committee, 'person is', 'people are')} on the committee.</p>
     <div class="field"><label class="visually-hidden" for="msearch">Search members</label>
       <input id="msearch" type="search" placeholder="Search by name" data-input="member-search" autocomplete="off"></div>
     ${pending.length ? html`
@@ -763,7 +765,7 @@ export function membersView({ me, members }) {
     <h2 class="h2">Club members <span class="muted">(${active.length})</span></h2>
     <div class="stack" id="member-list">${active.map((m) => {
       const opts = levelOptions(me, m);
-      const locked = m.role === 'manager' && !isManager(me.role) || (isManager(me.role) && m.id === me.id);
+      const locked = ((m.role === 'manager' || m.role === 'head_captain') && !isManager(me.role)) || (isManager(me.role) && m.id === me.id);
       return html`
       <div class="card split member-row" data-search="${`${m.full_name} ${m.road_name || ''}`.toLowerCase()}">
         <div><p class="ride-title">${m.full_name}${m.id === me.id ? ' (you)' : ''}</p><p class="muted">${m.road_name ? `“${m.road_name}”` : 'No road name'}</p></div>
@@ -780,21 +782,31 @@ export function membersView({ me, members }) {
 // Manager: ride summaries, odometer round, attendance report, imports
 // ---------------------------------------------------------------------------
 
-export function summaryView({ rows, from, to, incidentCount }) {
-  const sum = (k) => rows.reduce((n, r) => n + Number(r[k] || 0), 0);
+export function summaryView({ me, rows, from, to, incidentCount, selected, filter }) {
+  const sum = (k) => list.reduce((n, r) => n + Number(r[k] || 0), 0);
+  const fresh = rows.filter(isNewToReview);
+  const list = filter === 'new' ? fresh : rows;
+  const chosen = rows.filter((r) => selected.has(r.ride_id));
+  const fpill = (key, label) => html`<button type="button" class="pill ${filter === key ? 'on' : ''}" data-action="sum-filter" data-filter="${key}" aria-pressed="${(filter === key) ? 'true' : 'false'}">${label}</button>`;
   const card = (r) => {
     const p = dateParts(r.ride_date);
     const future = r.ride_date > todayStr();
+    const isNew = isNewToReview(r);
     return html`
-    <a class="card sum-card" href="#/summary/${r.ride_id}">
+    <div class="card sum-card ${isNew ? 'is-new' : ''}">
       <div class="ride-top">
+        <label class="tick"><input type="checkbox" data-change="sum-pick" data-id="${r.ride_id}" ${attr(selected.has(r.ride_id), 'checked')}><span class="visually-hidden">Select ${r.title}, ${longDate(r.ride_date)}</span></label>
         <div class="datebox" aria-hidden="true"><span class="mon">${p.mon}</span><span class="day">${p.day}</span><span class="dow">${p.dow}</span></div>
         <div class="ride-main">
-          <p class="ride-title">${r.title}</p>
+          <a class="ride-title" href="#/summary/${r.ride_id}">${r.title}</a>
           <span class="visually-hidden">${longDate(r.ride_date)}</span>
-          ${r.status === 'cancelled' ? html`<span class="badge danger">Cancelled</span>` : ''}
-          ${r.incidents ? html`<span class="badge danger">${plural(r.incidents, 'incident', 'incidents')}</span>` : ''}
-          ${future ? html`<span class="badge">Upcoming</span>` : !r.register_closed ? html`<span class="badge">Register open</span>` : ''}
+          <div class="badges">
+            ${isNew ? html`<span class="badge accent">New</span>` : ''}
+            ${r.status === 'cancelled' ? html`<span class="badge danger">Cancelled</span>` : ''}
+            ${r.incidents ? html`<span class="badge danger">${plural(r.incidents, 'incident', 'incidents')}</span>` : ''}
+            ${future ? html`<span class="badge">Upcoming</span>` : !r.register_closed && r.status !== 'cancelled' ? html`<span class="badge">Register open</span>` : ''}
+            ${r.reviewed_at ? html`<span class="badge ok">Reviewed${r.reviewed_by_name ? ` by ${r.reviewed_by_name.split(' ')[0]}` : ''}</span>` : ''}
+          </div>
           <dl class="nums">
             <div><dt>Said going</dt><dd>${r.pre_registered}</dd></div>
             <div><dt>Came</dt><dd>${r.riders}</dd></div>
@@ -805,12 +817,13 @@ export function summaryView({ rows, from, to, incidentCount }) {
           </dl>
         </div>
       </div>
-    </a>`;
+    </div>`;
   };
   return html`
     <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
-    <p class="eyebrow">Club manager</p>
+    <p class="eyebrow">${isManager(me.role) ? 'Club manager' : 'Head road captain'}</p>
     <h1 class="title">Ride summaries</h1>
+    ${fresh.length ? html`<div class="notice due-note" role="status"><strong>${plural(fresh.length, 'finished ride is', 'finished rides are')} new to review.</strong> Open a ride and tap “Mark as reviewed” once you've looked at it.</div>` : ''}
     <form class="card stack" data-form="summary-range">
       <div class="two-col">
         <div class="field"><label for="sf">From</label><input id="sf" name="from" type="date" value="${from}" required></div>
@@ -823,27 +836,45 @@ export function summaryView({ rows, from, to, incidentCount }) {
       </div>
     </form>
     <div class="stats stats-4">
-      <div class="card stat"><b>${rows.length}</b><span>Rides</span></div>
+      <div class="card stat"><b>${list.length}</b><span>Rides</span></div>
       <div class="card stat"><b>${num(sum('total_people'))}</b><span>People</span></div>
       <div class="card stat"><b>${num(sum('rider_miles'))}</b><span>Rider miles</span></div>
-      <div class="card stat"><b>${num(incidentCount)}</b><span>Incidents</span></div>
+      <div class="card stat"><b>${num(filter === 'new' ? sum('incidents') : incidentCount)}</b><span>Incidents</span></div>
     </div>
-    <div class="row-actions">
-      <button class="btn primary" type="button" data-action="xlsx-master" ${attr(!rows.length, 'disabled')}>Download everything (Excel)</button>
+    <div class="card stack">
+      <h2 class="label">Download to Excel</h2>
+      <div class="row-actions">
+        <button class="btn primary" type="button" data-action="xlsx-selected" ${attr(!chosen.length, 'disabled')}>Download selected${chosen.length ? ` (${chosen.length})` : ''}</button>
+        <button class="btn outline" type="button" data-action="xlsx-master" ${attr(!rows.length, 'disabled')}>Download all ${rows.length} shown</button>
+      </div>
+      <div class="row-actions">
+        <button class="btn ghost small" type="button" data-action="pick-last" data-n="6" ${attr(!rows.length, 'disabled')}>Tick the last 6 rides</button>
+        <button class="btn ghost small" type="button" data-action="pick-new" ${attr(!fresh.length, 'disabled')}>Tick the new ones</button>
+        <button class="btn ghost small" type="button" data-action="pick-none" ${attr(!chosen.length, 'disabled')}>Clear ticks</button>
+      </div>
+      <p class="muted small">One file with a sheet of rides, a sheet with a row for every person on every ride (ready to paste into your master sheet), and a sheet of incidents.</p>
     </div>
-    <p class="muted small">The Excel file has one sheet of rides, one sheet with a row for every person on every ride (ready to paste into your master sheet), and one for incidents. Rider miles are the ride distance times the number of riders.</p>
-    ${rows.length ? html`<div class="stack">${rows.map(card)}</div>` : html`<p class="empty">No rides between those dates.</p>`}`;
+    <div class="pills" role="group" aria-label="Show">${fpill('all', `All (${rows.length})`)}${fpill('new', `New to review (${fresh.length})`)}</div>
+    ${list.length ? html`<div class="stack">${list.map(card)}</div>` : html`<p class="empty">${filter === 'new' ? 'Nothing new to review.' : 'No rides between those dates.'}</p>`}`;
 }
 
 export function rideSummaryView({ reg, summary }) {
   const { ride, rows, incidents = [] } = reg;
   const s = summary;
+  const isNew = isNewToReview(s);
   const stat = (n, label) => html`<div class="card stat"><b>${num(n)}</b><span>${label}</span></div>`;
   return html`
     <a class="back" href="#/summary">${icon.back} Ride summaries</a>
     <p class="eyebrow">${longDate(ride.ride_date)}</p>
     <h1 class="title">${ride.title}</h1>
     <p class="muted">${ride.captain_name ? `Road captain ${ride.captain_name} · ` : ''}${ride.distance_miles ? `${num(ride.distance_miles)} miles` : 'Distance not recorded'}${ride.register_closed ? '' : ' · register still open'}</p>
+    <div class="card split">
+      <div><p class="ride-title">${isNew ? 'New to review' : s.reviewed_at ? `Reviewed${s.reviewed_by_name ? ` by ${s.reviewed_by_name}` : ''}` : 'Not finished yet'}</p>
+        <p class="muted small">${s.reviewed_at ? `On ${longDate(String(s.reviewed_at).slice(0, 10))}` : isNew ? 'Finished by the road captain and waiting for you to look at it.' : 'It shows as new once the road captain taps “Finish ride”.'}</p></div>
+      ${s.reviewed_at ? html`<button class="btn ghost small" type="button" data-action="review" data-id="${ride.id}" data-on="0">Mark as new</button>`
+        : s.register_closed ? html`<button class="btn primary small" type="button" data-action="review" data-id="${ride.id}" data-on="1">Mark as reviewed</button>` : ''}
+    </div>
+    <div class="row-actions"><button class="btn outline" type="button" data-action="xlsx-ride" data-id="${ride.id}" data-date="${ride.ride_date}">Download this ride (Excel)</button></div>
     <div class="stats stats-3">
       ${stat(s.pre_registered, 'Said going')}${stat(s.riders, 'Riders')}${stat(s.pillions, 'Pillions')}
       ${stat(s.pre_registered_attended, 'Going and came')}${stat(s.no_shows, 'Said going, did not come')}${stat(s.declined, "Said can't")}

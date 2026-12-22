@@ -30,7 +30,7 @@ create table public.profiles (
   id         uuid primary key references auth.users (id) on delete cascade,
   full_name  text not null default '' check (char_length(full_name) <= 80),
   road_name  text check (char_length(road_name) <= 40),
-  role       text not null default 'rider' check (role in ('rider', 'captain', 'manager')),
+  role       text not null default 'rider' check (role in ('rider', 'captain', 'head_captain', 'manager')),
   committee  boolean not null default false,   -- committee member (can be a road captain as well)
   approved   boolean not null default false,   -- the manager approves each new sign-up
   created_at timestamptz not null default now()
@@ -124,10 +124,14 @@ create table public.rides (
   captain_id      uuid,
   status          text not null default 'published' check (status in ('draft', 'published', 'cancelled')),
   register_closed boolean not null default false,
+  finished_at     timestamptz,                    -- when the road captain tapped "Finish ride"
+  reviewed_at     timestamptz,                    -- when the head road captain or club manager marked the summary as looked at
+  reviewed_by     uuid,
   created_by      uuid default auth.uid(),
   created_at      timestamptz not null default now(),
   constraint rides_captain_id_fkey foreign key (captain_id) references public.profiles (id) on delete set null,
-  constraint rides_created_by_fkey foreign key (created_by) references public.profiles (id) on delete set null
+  constraint rides_created_by_fkey foreign key (created_by) references public.profiles (id) on delete set null,
+  constraint rides_reviewed_by_fkey foreign key (reviewed_by) references public.profiles (id) on delete set null
 );
 create index rides_date_idx on public.rides (ride_date);
 
@@ -217,7 +221,15 @@ $$;
 create function public.is_staff() returns boolean
 language sql stable security definer set search_path = ''
 as $$
-  select coalesce((select p.approved and p.role in ('captain', 'manager')
+  select coalesce((select p.approved and p.role in ('captain', 'head_captain', 'manager')
+                   from public.profiles p where p.id = (select auth.uid())), false)
+$$;
+
+-- "Can they see ride summaries and download ride data?" (the head road captain and the club manager)
+create function public.is_reviewer() returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select p.approved and p.role in ('head_captain', 'manager')
                    from public.profiles p where p.id = (select auth.uid())), false)
 $$;
 
@@ -237,8 +249,8 @@ as $$
                    from public.profiles p where p.id = (select auth.uid())), false)
 $$;
 
-revoke execute on function public.is_member(), public.is_staff(), public.is_manager(), public.is_committee() from public, anon;
-grant  execute on function public.is_member(), public.is_staff(), public.is_manager(), public.is_committee() to authenticated;
+revoke execute on function public.is_member(), public.is_staff(), public.is_manager(), public.is_committee(), public.is_reviewer() from public, anon;
+grant  execute on function public.is_member(), public.is_staff(), public.is_manager(), public.is_committee(), public.is_reviewer() to authenticated;
 
 
 -- ---------------------------------------------------------------------------
@@ -585,16 +597,46 @@ begin
   if not public.is_staff() then raise exception 'Only road captains and the club manager can do that' using errcode = '42501'; end if;
   if p_distance is not null and (p_distance < 0 or p_distance > 2000) then raise exception 'Distance must be between 0 and 2000 miles'; end if;
   update public.rides
-     set register_closed = true, distance_miles = coalesce(p_distance, distance_miles)
+     set register_closed = true, distance_miles = coalesce(p_distance, distance_miles),
+         finished_at = now(), reviewed_at = null, reviewed_by = null   -- a newly finished ride is new to review
    where id = p_ride;
   if not found then raise exception 'Ride not found'; end if;
 end;
 $$;
 
+-- The head road captain or club manager marks a finished ride's summary as looked at (or as new again).
+create function public.mark_ride_reviewed(p_ride uuid, p_reviewed boolean default true) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if not public.is_reviewer() then
+    raise exception 'Only the head road captain and the club manager can do that' using errcode = '42501';
+  end if;
+  update public.rides
+     set reviewed_at = case when p_reviewed then now() end,
+         reviewed_by = case when p_reviewed then (select auth.uid()) end
+   where id = p_ride;
+  if not found then raise exception 'Ride not found'; end if;
+end;
+$$;
+
+-- HOG numbers for people checked in by member number, for the ride download (head road captain and manager).
+-- Only the numbers: nothing else from the member list.
+create function public.directory_hog(p_numbers text[])
+returns table (member_number text, hog_number text, hog_expiry date)
+language sql stable security definer set search_path = ''
+as $$
+  select d.member_number, d.hog_number, d.hog_expiry
+    from public.member_directory d
+   where public.is_reviewer() and d.member_number = any (p_numbers[1:2000])
+$$;
+
 revoke execute on function public.search_directory(text), public.checkin_from_directory(uuid, text, text, text),
-                           public.register_contacts(uuid), public.finish_ride(uuid, int) from public, anon;
+                           public.register_contacts(uuid), public.finish_ride(uuid, int),
+                           public.mark_ride_reviewed(uuid, boolean), public.directory_hog(text[]) from public, anon;
 grant  execute on function public.search_directory(text), public.checkin_from_directory(uuid, text, text, text),
-                           public.register_contacts(uuid), public.finish_ride(uuid, int) to authenticated;
+                           public.register_contacts(uuid), public.finish_ride(uuid, int),
+                           public.mark_ride_reviewed(uuid, boolean), public.directory_hog(text[]) to authenticated;
 
 
 -- ---------------------------------------------------------------------------
@@ -828,17 +870,22 @@ begin
   if not (public.is_manager() or public.is_committee()) then
     raise exception 'Only the club manager or a committee member can change levels' using errcode = '42501';
   end if;
-  if p_level not in ('member', 'committee', 'captain', 'committee_captain', 'manager') then
+  if p_level not in ('member', 'committee', 'captain', 'committee_captain', 'head_captain', 'committee_head_captain', 'manager') then
     raise exception 'Unknown level';
   end if;
   select * into target from public.profiles where id = p_member;
   if not found or not target.approved then raise exception 'That member is not available'; end if;
 
-  new_role := case p_level when 'captain' then 'captain' when 'committee_captain' then 'captain' when 'manager' then 'manager' else 'rider' end;
-  new_comm := p_level in ('committee', 'committee_captain');
+  new_role := case p_level when 'captain' then 'captain' when 'committee_captain' then 'captain'
+                            when 'head_captain' then 'head_captain' when 'committee_head_captain' then 'head_captain'
+                            when 'manager' then 'manager' else 'rider' end;
+  new_comm := p_level in ('committee', 'committee_captain', 'committee_head_captain');
 
   if not public.is_manager() then
     if target.role = 'manager' then raise exception 'Only the club manager can change the manager'; end if;
+    if target.role = 'head_captain' or new_role = 'head_captain' then
+      raise exception 'Only the club manager can change the head road captain';
+    end if;
     if p_level = 'manager' or new_comm is distinct from target.committee then
       raise exception 'Committee members can only make someone a road captain, or take it away';
     end if;
@@ -865,7 +912,7 @@ as $$
    group by s.ride_id
 $$;
 
--- One row per ride with the numbers the club manager wants to see. Manager only.
+-- One row per ride with the numbers the club wants to see. Head road captain and club manager only.
 --   pre_registered           said "I'm going"           pre_registered_attended  of those, how many turned up
 --   no_shows                 said going, did not come    walk_ins                 members who came without saying
 --   guests                   not on the member list      rider_miles              riders x ride distance
@@ -873,15 +920,17 @@ create function public.ride_summaries(p_from date, p_to date)
 returns table (ride_id uuid, title text, ride_date date, status text, register_closed boolean, distance_miles int,
                captain_name text, pre_registered int, declined int, pre_registered_attended int, no_shows int,
                riders int, pillions int, members int, walk_ins int, guests int, total_people int,
-               rider_miles bigint, incidents int)
+               rider_miles bigint, incidents int, finished_at timestamptz, reviewed_at timestamptz, reviewed_by_name text)
 language sql stable security definer set search_path = ''
 as $$
   select r.id, r.title, r.ride_date, r.status, r.register_closed, r.distance_miles, cp.full_name,
          s.going::int, s.declined::int, pa.n::int, (s.going - pa.n)::int,
          k.riders::int, k.pillions::int, k.members::int, (k.members - pa.n)::int, (k.riders - k.members)::int,
-         (k.riders + k.pillions)::int, coalesce(r.distance_miles, 0)::bigint * k.riders, i.n::int
+         (k.riders + k.pillions)::int, coalesce(r.distance_miles, 0)::bigint * k.riders, i.n::int,
+         r.finished_at, r.reviewed_at, rv.full_name
     from public.rides r
     left join public.profiles cp on cp.id = r.captain_id
+    left join public.profiles rv on rv.id = r.reviewed_by
     cross join lateral (select count(*) filter (where g.status = 'going') as going,
                                count(*) filter (where g.status = 'not_going') as declined
                           from public.signups g where g.ride_id = r.id) s
@@ -896,7 +945,7 @@ as $$
                                         where c.ride_id = r.id and c.role = 'rider'
                                           and (c.rider_id = su.rider_id or (ms.member_number is not null and c.member_number = ms.member_number)))) pa
     cross join lateral (select count(*) as n from public.ride_incidents x where x.ride_id = r.id) i
-   where public.is_manager() and r.status <> 'draft' and r.ride_date between p_from and p_to
+   where public.is_reviewer() and r.status <> 'draft' and r.ride_date between p_from and p_to
    order by r.ride_date, r.title
 $$;
 

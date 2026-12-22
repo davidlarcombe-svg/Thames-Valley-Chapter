@@ -1,7 +1,7 @@
 // App shell: routing, event handling and rendering. Screens live in views.js, data in the stores.
 import { createStore } from './store.js';
 import {
-  RIDER_FEATURES, isStaff, isManager, canSetLevels, todayStr, addDays, cleanReg, summariseAttendance, recentRounds, parseMiles,
+  RIDER_FEATURES, isStaff, isManager, isReviewer, isNewToReview, canSetLevels, todayStr, addDays, cleanReg, summariseAttendance, recentRounds, parseMiles,
 } from './shared.js';
 import { parseCsv, buildMembers, buildRides, RIDES_TEMPLATE, toCsv } from './csv.js';
 import { buildXlsx } from './xlsx.js';
@@ -19,7 +19,7 @@ const thisYear = new Date().getFullYear();
 const ui = {
   tab: 'upcoming', modal: null, signin: { step: 'email', email: '', name: '', error: '' },
   claimError: '', report: { from: `${thisYear}-01-01`, to: todayStr() }, import: { text: '', result: null, numberFrom: 'auto' },
-  summary: { from: `${thisYear}-01-01`, to: todayStr() }, odo: { round: '', filter: 'all' }, rides: { text: '', result: null }, regFilter: 'all',
+  summary: { from: `${thisYear}-01-01`, to: todayStr(), selected: new Set(), filter: 'all' }, odo: { round: '', filter: 'all' }, rides: { text: '', result: null }, regFilter: 'all',
 };
 let renderToken = 0;
 let toastTimer;
@@ -75,12 +75,13 @@ async function getPage(r) {
       return { active: 'checkin', content: V.registerView({ me, reg }, ui) };
     }
     case 'garage': {
-      const [bikes, stats, rides, members] = await Promise.all([
+      const [bikes, stats, rides, members, recent] = await Promise.all([
         store.listBikes(), store.myStats(), store.listRides(), manager ? store.listMembers() : [],
+        isReviewer(me.role) ? store.rideSummaries(addDays(todayStr(), -365), todayStr()) : [],
       ]);
       const signedUp = rides.filter((x) => x.ride_date >= todayStr() && x.my_signup?.status === 'going' && x.status !== 'cancelled').length;
       const pending = members.filter((m) => !m.approved).length;
-      return { active: 'garage', content: V.garageView({ me, bikes, stats, signedUp, pending, mode: store.mode }, ui) };
+      return { active: 'garage', content: V.garageView({ me, bikes, stats, signedUp, pending, mode: store.mode, newToReview: recent.filter(isNewToReview).length }, ui) };
     }
     case 'new':
     case 'edit': {
@@ -90,7 +91,7 @@ async function getPage(r) {
       return { active: 'new', content: V.rideFormView({ ride: data?.ride, members }) };
     }
     case 'summary': {
-      if (!manager) return notAvailable('Only the club manager can see ride summaries.');
+      if (!isReviewer(me.role)) return notAvailable('Only the head road captain and the club manager can see ride summaries.');
       if (r.arg) {
         const reg = await store.getRegister(r.arg);
         if (!reg) return { active: 'garage', content: V.messageView('Ride not found', 'That ride is no longer available.', false) };
@@ -99,7 +100,10 @@ async function getPage(r) {
         return { active: 'garage', content: V.rideSummaryView({ reg, summary }) };
       }
       const rows = await store.rideSummaries(ui.summary.from, ui.summary.to);
-      return { active: 'garage', content: V.summaryView({ rows, from: ui.summary.from, to: ui.summary.to, incidentCount: rows.reduce((n, x) => n + Number(x.incidents || 0), 0) }) };
+      ui.summary.rows = rows;
+      const ids = new Set(rows.map((x) => x.ride_id));
+      ui.summary.selected = new Set([...ui.summary.selected].filter((id) => ids.has(id)));
+      return { active: 'garage', content: V.summaryView({ me, rows, from: ui.summary.from, to: ui.summary.to, selected: ui.summary.selected, filter: ui.summary.filter, incidentCount: rows.reduce((n, x) => n + Number(x.incidents || 0), 0) }) };
     }
     case 'odometer': {
       if (!manager) return notAvailable('Only the club manager can see the odometer round.');
@@ -228,8 +232,13 @@ function applyOdoFilter() {
 // ---------------------------------------------------------------------------
 // Spreadsheets
 // ---------------------------------------------------------------------------
-async function masterWorkbook(from, to) {
-  const [rides, people, incidents] = await Promise.all([store.rideSummaries(from, to), store.listAttendance(from, to), store.listIncidents(from, to)]);
+/** One Excel file for the rides between two dates; with rideIds, only those rides. */
+async function masterWorkbook(from, to, rideIds = null) {
+  let [rides, people, incidents] = await Promise.all([store.rideSummaries(from, to), store.listAttendance(from, to), store.listIncidents(from, to)]);
+  if (rideIds) {
+    const keep = new Set(rideIds);
+    rides = rides.filter((r) => keep.has(r.ride_id)); people = people.filter((p) => keep.has(p.ride_id)); incidents = incidents.filter((i) => keep.has(i.ride_id));
+  }
   const yn = (b) => (b ? 'Yes' : 'No');
   return buildXlsx([
     {
@@ -240,9 +249,10 @@ async function masterWorkbook(from, to) {
         { header: 'Going and came', type: 'number', width: 15 }, { header: 'Said going, did not come', type: 'number', width: 22 }, { header: 'Riders', type: 'number' },
         { header: 'Pillions', type: 'number' }, { header: 'Members', type: 'number' }, { header: 'Members not signed up', type: 'number', width: 21 }, { header: 'Guests', type: 'number' },
         { header: 'Total people', type: 'number' }, { header: 'Rider miles', type: 'number' }, { header: 'Incidents', type: 'number' }, { header: 'Register finished', width: 16 },
+        { header: 'Reviewed by', width: 20 },
       ],
       rows: rides.map((r) => [r.ride_date, r.title, r.status, r.captain_name, r.distance_miles, r.pre_registered, r.declined, r.pre_registered_attended, r.no_shows,
-        r.riders, r.pillions, r.members, r.walk_ins, r.guests, r.total_people, r.rider_miles, r.incidents, yn(r.register_closed)]),
+        r.riders, r.pillions, r.members, r.walk_ins, r.guests, r.total_people, r.rider_miles, r.incidents, yn(r.register_closed), r.reviewed_at ? r.reviewed_by_name || 'Yes' : '']),
     },
     {
       name: 'Attendance',
@@ -373,14 +383,44 @@ const actions = {
   'modal-backdrop'(el, ev) { if (ev.target === el) { ui.modal = null; return redraw(); } },
 
   // manager
-  'range-year'() { ui.summary = { from: `${thisYear}-01-01`, to: todayStr() }; return render(); },
-  'range-all'() { ui.summary = { from: addDays(todayStr(), -365), to: todayStr() }; return render(); },
+  'range-year'() { Object.assign(ui.summary, { from: `${thisYear}-01-01`, to: todayStr() }); return render(); },
+  'range-all'() { Object.assign(ui.summary, { from: addDays(todayStr(), -365), to: todayStr() }); return render(); },
+  'sum-filter'(el) { ui.summary.filter = el.dataset.filter; return redraw(); },
+  'pick-last'(el) {
+    const done = (ui.summary.rows || []).filter((r) => r.ride_date <= todayStr() && r.status !== 'cancelled')
+      .sort((a, b) => b.ride_date.localeCompare(a.ride_date)).slice(0, Number(el.dataset.n) || 6);
+    ui.summary.selected = new Set(done.map((r) => r.ride_id)); return redraw();
+  },
+  'pick-new'() { ui.summary.selected = new Set((ui.summary.rows || []).filter(isNewToReview).map((r) => r.ride_id)); return redraw(); },
+  'pick-none'() { ui.summary.selected = new Set(); return redraw(); },
   async 'xlsx-master'() {
     try {
       const bytes = await masterWorkbook(ui.summary.from, ui.summary.to);
       download(`Thames Valley ride data ${ui.summary.from} to ${ui.summary.to}.xlsx`, bytes, XLSX_TYPE);
       toast('Excel file downloaded');
     } catch (e) { fail(e); }
+  },
+  async 'xlsx-selected'() {
+    const chosen = (ui.summary.rows || []).filter((r) => ui.summary.selected.has(r.ride_id));
+    if (!chosen.length) return;
+    const dates = chosen.map((r) => r.ride_date).sort();
+    try {
+      const bytes = await masterWorkbook(dates[0], dates[dates.length - 1], chosen.map((r) => r.ride_id));
+      download(chosen.length === 1 ? `Thames Valley ride ${chosen[0].ride_date} ${chosen[0].title}.xlsx` : `Thames Valley ${chosen.length} rides ${dates[0]} to ${dates[dates.length - 1]}.xlsx`, bytes, XLSX_TYPE);
+      toast('Excel file downloaded');
+    } catch (e) { fail(e); }
+  },
+  async 'xlsx-ride'(el) {
+    const { id, date } = el.dataset;
+    try {
+      const title = (await store.getRide(id))?.ride.title || 'ride';
+      download(`Thames Valley ride ${date} ${title}.xlsx`, await masterWorkbook(date, date, [id]), XLSX_TYPE);
+      toast('Excel file downloaded');
+    } catch (e) { fail(e); }
+  },
+  review(el) {
+    const on = el.dataset.on === '1';
+    return act(() => store.markReviewed(el.dataset.id, on), on ? 'Marked as reviewed' : 'Marked as new');
   },
   'xlsx-odometer'() {
     const { report, round } = ui.odo.last || {};
@@ -538,7 +578,7 @@ const forms = {
     const from = String(f.get('from'));
     const to = String(f.get('to'));
     if (from > to) { toast('The start date is after the end date', true); return; }
-    ui.summary = { from, to };
+    Object.assign(ui.summary, { from, to });
     return render();
   },
   profile(f) {
@@ -625,6 +665,9 @@ document.addEventListener('change', (ev) => {
     ui.rides.text = el.value; ui.rides.result = null; render();
   } else if (kind === 'import-number') {
     ui.import.numberFrom = el.value; render();
+  } else if (kind === 'sum-pick') {
+    if (el.checked) ui.summary.selected.add(el.dataset.id); else ui.summary.selected.delete(el.dataset.id);
+    redraw();
   } else if (kind === 'level') {
     act(() => store.setLevel(el.dataset.id, el.value), 'Level updated');
   } else if (kind === 'odo-round') {

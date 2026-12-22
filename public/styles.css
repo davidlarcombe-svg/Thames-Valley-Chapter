@@ -234,3 +234,11 @@ details.notice summary { cursor: pointer; min-height: 32px; }
 .reg-tools { flex-wrap: wrap; }
 .reg-tools .btn { padding: 0 12px; }
 .reg-details .warn { margin-top: 4px; }
+
+/* ride summaries: ticks, new flag */
+.sum-card .tick { flex: none; display: flex; align-items: flex-start; padding-top: 4px; cursor: pointer; }
+.sum-card .tick input { width: 24px; height: 24px; accent-color: var(--orange); cursor: pointer; }
+.sum-card a.ride-title { color: inherit; text-decoration: none; display: block; }
+.sum-card a.ride-title:hover, .sum-card a.ride-title:focus-visible { text-decoration: underline; }
+.sum-card.is-new { border-color: var(--orange); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }

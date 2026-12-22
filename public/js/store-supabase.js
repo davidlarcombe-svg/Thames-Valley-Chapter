@@ -396,7 +396,7 @@ export function createSupabaseStore(sb) {
       const memb = Object.fromEntries(ms.map((m) => [m.id, m]));
       // people checked in by member number (no app account): their HOG details come from the member list (manager only)
       const numbers = unique(rows.filter((c) => c.member_number && !(c.rider_id && memb[c.rider_id])).map((c) => c.member_number));
-      const dirRows = await inChunks(numbers, async (c) => ok(await sb.from('member_directory').select('member_number, hog_number, hog_expiry').in('member_number', c)));
+      const dirRows = await inChunks(numbers, async (c) => ok(await sb.rpc('directory_hog', { p_numbers: c })));
       const dir = Object.fromEntries(dirRows.map((d) => [d.member_number, d]));
       const byId = Object.fromEntries(rows.map((c) => [c.id, c]));
       return rows.map((c) => {
@@ -412,6 +412,9 @@ export function createSupabaseStore(sb) {
           pre_registered: c.role === 'rider' && !!c.rider_id && going.has(`${c.ride_id}|${c.rider_id}`),
         };
       }).sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.ride_title.localeCompare(b.ride_title) || a.name.localeCompare(b.name, 'en-GB'));
+    },
+    async markReviewed(rideId, reviewed = true) {
+      ok(await sb.rpc('mark_ride_reviewed', { p_ride: rideId, p_reviewed: reviewed }));
     },
     async rideSummaries(from, to) {
       return ok(await sb.rpc('ride_summaries', { p_from: from, p_to: to })).map((r) => ({ ...r, rider_miles: Number(r.rider_miles) }));
