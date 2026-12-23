@@ -6,4 +6,6 @@ window.APP_CONFIG = {
   SUPABASE_ANON_KEY: 'sb_publishable_MhbvDbdxnI7Xwpab0ZymMw_U2x-huBL',
   // Rider log-ins (attend yes/no, bikes and photos, odometer readings, member levels). Off = road crew only. See js/shared.js.
   RIDER_FEATURES: true,
+  // Turn on once the sign-in email includes a code (needs the club's own email sender in Supabase).
+  SIGNIN_CODE: false,
 };

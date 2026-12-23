@@ -124,12 +124,17 @@ export function signInView({ step, email, name, error }) {
     <p class="muted">${RIDER_FEATURES ? 'Use the email address the club has for you. ' : 'For road captains and the club manager. '}No password to remember.</p>
     ${error ? html`<div class="notice danger" role="alert">${error}</div>` : ''}
     ${step === 'code' ? html`
-      <div class="notice" role="status">We've emailed <strong>${email}</strong>. Tap the link in the email, or type the 6-digit code from it below.</div>
-      <form class="stack" data-form="verify" autocomplete="off">
-        <div class="field"><label for="code">6-digit code</label>
-          <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" required autofocus></div>
-        <button class="btn primary block" type="submit">Sign in</button>
-      </form>
+      <div class="notice" role="status">We've emailed <strong>${email}</strong>. Open the email and tap <strong>Sign in</strong>. It works once and runs out after a while, so use the newest email.</div>
+      <p class="muted small">Tap it on this device if you can. Can't see it? Check your junk folder.</p>
+      ${(window.APP_CONFIG || {}).SIGNIN_CODE ? html`
+      <details class="notice">
+        <summary>Got a code in the email instead?</summary>
+        <form class="stack" data-form="verify" autocomplete="off">
+          <div class="field"><label for="code">Code from the email</label>
+            <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" required></div>
+          <button class="btn primary block" type="submit">Sign in</button>
+        </form>
+      </details>` : ''}
       <p><button class="link" type="button" data-action="signin-restart">Use a different email</button></p>
     ` : html`
       <form class="stack" data-form="signin">
