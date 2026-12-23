@@ -1,7 +1,7 @@
 // Every screen is a plain function that turns data into HTML. No data fetching in here.
 import { html, raw, icon, dateParts, longDate, shortDate } from './ui.js';
 import {
-  RIDER_FEATURES, isStaff, isManager, isReviewer, isNewToReview, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance,
+  RIDER_FEATURES, DEMO_FORCED, isStaff, isManager, isReviewer, isNewToReview, todayStr, hhmm, initials, bikeLabel, addDays, isExpired, niceDate, fmtMiles, summariseAttendance,
   LEVELS, levelOf, levelLabel, canSetLevels, roundOf, recentRounds, groupByMonth, INCIDENT_KINDS,
 } from './shared.js';
 import { NUMBER_SOURCES } from './csv.js';
@@ -25,7 +25,7 @@ export function page({ me, active, mode, pending = 0 }, content, modal = '') {
     ['garage', '#/garage', RIDER_FEATURES ? 'Garage' : 'Account', icon.garage],
   ].filter(Boolean);
   return html`
-    ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
+    ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${DEMO_FORCED ? html` · <a href="?demo=0#/">leave the demo</a>` : RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
     <header class="topbar">
       <a class="brand" href="#/" aria-label="Thames Valley Chapter, home">
         <img src="icons/logo-96.png" alt="" width="40" height="40">

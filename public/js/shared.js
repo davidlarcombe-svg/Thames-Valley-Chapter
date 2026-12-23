@@ -6,10 +6,22 @@
  * In demo mode only (no database connected, so no real data), adding ?full=1 to the address previews the full version on
  * that device, and ?full=0 goes back. It does nothing on a live, connected site.
  */
+/** ?demo=1 shows the demo with sample data even once the real database is connected (?demo=0 leaves it). */
+function demoForcedOn() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const q = new URLSearchParams(window.location.search).get('demo');
+    if (q === '1') window.localStorage.setItem('tvc-demo', '1');
+    if (q === '0') window.localStorage.removeItem('tvc-demo');
+    return window.localStorage.getItem('tvc-demo') === '1';
+  } catch { return false; }
+}
+export const DEMO_FORCED = demoForcedOn();
+
 function riderFeaturesOn() {
   if (typeof window === 'undefined') return false;
   const cfg = window.APP_CONFIG || {};
-  if (cfg.RIDER_FEATURES === true) return true;
+  if (cfg.RIDER_FEATURES === true || DEMO_FORCED) return true;
   if (cfg.SUPABASE_URL) return false;
   try {
     const q = new URLSearchParams(window.location.search).get('full');
