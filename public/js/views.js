@@ -42,7 +42,16 @@ export function page({ me, active, mode, pending = 0, viewAs = null }, content, 
         <img src="icons/logo-96.png" alt="" width="40" height="40">
         <span class="brand-text"><b>THAMES VALLEY</b><small>CHAPTER</small></span>
       </a>
-      <a class="avatar" href="#/garage" aria-label="My garage and details">${initials(me.full_name)}</a>
+      <div class="avatar-wrap">
+        <button class="avatar" type="button" data-action="menu-toggle" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu" aria-label="Account menu for ${me.full_name || 'you'}">${initials(me.full_name)}</button>
+        <div class="user-menu card" id="user-menu" hidden>
+          <p class="um-name">${me.full_name || ''}</p>
+          ${me.email ? html`<p class="muted small">${me.email}</p>` : ''}
+          <a class="um-item" href="#/garage">${RIDER_FEATURES ? 'My garage and details' : 'My details'}</a>
+          ${mode === 'demo' ? html`<button class="um-item" type="button" data-action="demo-reset">Reset sample data</button>`
+            : html`<button class="um-item" type="button" data-action="signout">Sign out</button>`}
+        </div>
+      </div>
     </header>
     <main id="main">${content}</main>
     <nav class="tabbar" aria-label="Main">
@@ -288,22 +297,26 @@ export function rideView({ me, ride, going, bikes }) {
     ${ride.notes ? html`<section class="card note"><h2 class="label accent">Ride notes</h2><p class="pre">${ride.notes}</p></section>` : ''}
 
     ${open && RIDER_FEATURES ? html`
-      <section class="stack">
+      <section class="card stack coming">
       <h2 class="h2">Are you coming?</h2>
-      ${st === 'not_going' ? html`<p class="muted">You've told the club you can't make this one. Tap "I'm going" if that changes.</p>` : ''}
+      <div class="rsvp big" role="group" aria-label="Are you coming?">
+        <button class="btn ${mine ? 'primary' : 'outline'}" type="button" data-action="rsvp" data-id="${ride.id}" data-status="going" data-current="${st}" data-page="1" aria-pressed="${(mine) ? 'true' : 'false'}">${mine ? html`${icon.tick} Going` : 'Going'}</button>
+        <button class="btn ${st === 'not_going' ? 'no-on' : 'outline'}" type="button" data-action="rsvp" data-id="${ride.id}" data-status="not_going" data-current="${st}" data-page="1" aria-pressed="${(st === 'not_going') ? 'true' : 'false'}">Not going</button>
+      </div>
+      ${st === 'not_going' ? '' : html`
       <div class="field">
-        <label for="bike">Which bike are you bringing?</label>
+        <label for="pillion">Taking a pillion?</label>
+        <input id="pillion" name="pillion" maxlength="80" placeholder="Pillion's name (leave blank if not)" autocomplete="off"
+          value="${mine ? ride.my_signup.pillion_name || '' : me.passenger_name || ''}" data-change="set-pillion" data-id="${ride.id}">
+      </div>
+      <div class="field">
+        <label for="bike">Which bike?</label>
         ${bikes.length ? html`
           <select id="bike" data-change="set-bike" data-id="${ride.id}">
             ${bikes.map((b) => html`<option value="${b.id}" ${attr(b.id === selected, 'selected')}>${bikeLabel(b)}</option>`)}
-            <option value="" ${attr(!selected, 'selected')}>Another bike / not listed</option>
-          </select>` : html`<p class="muted">You haven't added a bike yet. <a href="#/garage">Add one in your garage</a> so the ride captain can see it.</p>`}
-      </div>
-      <div class="field">
-        <label for="pillion">Taking a pillion? <span class="muted">(optional)</span></label>
-        <input id="pillion" name="pillion" maxlength="80" placeholder="Passenger's name" autocomplete="off"
-          value="${mine ? ride.my_signup.pillion_name || '' : me.passenger_name || ''}" data-change="set-pillion" data-id="${ride.id}">
-      </div>
+            <option value="" ${attr(!selected, 'selected')}>Another bike</option>
+          </select>` : html`<a class="btn outline small" href="#/garage">Add a bike</a>`}
+      </div>`}
       </section>` : ''}
 
     ${RIDER_FEATURES ? html`<section>
@@ -327,11 +340,7 @@ export function rideView({ me, ride, going, bikes }) {
         </div>
       </section>` : ''}
 
-    ${open && RIDER_FEATURES ? html`
-      <div class="actionbar two">
-        <button class="btn ${st === 'not_going' ? 'no-on' : 'outline'}" type="button" data-action="rsvp" data-id="${ride.id}" data-status="not_going" data-current="${st}" data-page="1" aria-pressed="${(st === 'not_going') ? 'true' : 'false'}">${st === 'not_going' ? 'Not going' : "Can't make it"}</button>
-        <button class="btn ${mine ? 'primary' : 'outline'}" type="button" data-action="rsvp" data-id="${ride.id}" data-status="going" data-current="${st}" data-page="1" aria-pressed="${(mine) ? 'true' : 'false'}">${mine ? html`${icon.tick} You're going` : "I'm going"}</button>
-      </div>` : ''}`;
+`;
 }
 
 // ---------------------------------------------------------------------------
@@ -545,7 +554,7 @@ function walkupModal(m) {
         <div class="field"><label for="gb">Bike and number plate</label><input id="gb" name="bike_text" maxlength="120" placeholder="e.g. Triumph Bonneville · AB12 CDE" autocomplete="off"></div>
       `}
       ${m.mode === 'guest' || pick ? html`
-        <div class="field"><label for="gp">Pillion <span class="muted">(optional)</span></label><input id="gp" name="pillion" maxlength="80" placeholder="Passenger's name" autocomplete="off"></div>
+        <div class="field"><label for="gp">Pillion <span class="muted">(optional)</span></label><input id="gp" name="pillion" maxlength="80" placeholder="Pillion's name" autocomplete="off"></div>
         <div class="row-actions"><button class="btn primary" type="submit">Check in</button><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>`
         : html`<div class="row-actions"><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>`}
     </form>`);
@@ -633,8 +642,8 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
       <div class="field"><label for="pn">Full name</label><input id="pn" name="full_name" value="${me.full_name}" maxlength="80" required autocomplete="name"></div>
       <div class="field"><label for="pr">Road name <span class="muted">(optional)</span></label><input id="pr" name="road_name" value="${me.road_name || ''}" maxlength="40"></div>
       <div class="field"><label for="pp">Your mobile</label><input id="pp" name="phone" value="${me.phone || ''}" maxlength="30" inputmode="tel" autocomplete="tel"></div>
-      <div class="field"><label for="ps">Regular passenger <span class="muted">(optional)</span></label><input id="ps" name="passenger_name" value="${me.passenger_name || ''}" maxlength="80" placeholder="Your usual pillion's name"></div>
-      <div class="field"><label for="pq">Passenger's mobile <span class="muted">(optional)</span></label><input id="pq" name="passenger_phone" value="${me.passenger_phone || ''}" maxlength="30" inputmode="tel"></div>
+      <div class="field"><label for="ps">Regular pillion <span class="muted">(optional)</span></label><input id="ps" name="passenger_name" value="${me.passenger_name || ''}" maxlength="80" placeholder="Your usual pillion's name"></div>
+      <div class="field"><label for="pq">Pillion's mobile <span class="muted">(optional)</span></label><input id="pq" name="passenger_phone" value="${me.passenger_phone || ''}" maxlength="30" inputmode="tel"></div>
       <div class="field"><label for="en">Emergency contact name</label><input id="en" name="emergency_name" value="${me.emergency_name || ''}" maxlength="80"></div>
       <div class="two-col">
         <div class="field"><label for="er">Relationship</label><input id="er" name="emergency_relationship" value="${me.emergency_relationship || ''}" maxlength="40" placeholder="e.g. Wife"></div>
@@ -664,9 +673,7 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
         <p class="muted">See the app as each kind of person:</p>
         <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? levelBtn('member') : ''}${RIDER_FEATURES ? levelBtn('committee_captain') : ''}${levelBtn('captain')}${levelBtn('head_captain')}${levelBtn('manager')}</div>
         <button class="btn outline" type="button" data-action="demo-reset">Reset sample data</button>
-      </div>` : html`
-      <div class="row-actions"><button class="btn ghost" type="button" data-action="signout">Sign out</button></div>
-      <p class="muted small">Signed in as ${me.email}</p>`}
+      </div>` : ''}
 
     ${ui.modal?.type === 'bike' ? bikeModal(ui.modal.bike) : ''}
     ${ui.modal?.type === 'reading' ? readingModal(ui.modal) : ''}
@@ -682,6 +689,10 @@ function bikeModal(b) {
       <div class="two-col">
         <div class="field"><label for="by">Year</label><input id="by" name="year" value="${b?.year || ''}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4"></div>
         <div class="field"><label for="bc">Colour</label><input id="bc" name="colour" value="${b?.colour || ''}" maxlength="40"></div>
+      </div>
+      <div class="two-col">
+        <div class="field"><label for="bo">Odometer reading <span class="muted">(miles)</span></label><input id="bo" name="odo" inputmode="numeric" pattern="[0-9,]{1,9}" maxlength="9" autocomplete="off" placeholder="${b?.last_reading ? `Last: ${num(b.last_reading.reading)}` : 'e.g. 12450'}"></div>
+        <div class="field"><label for="bd">Date read</label><input id="bd" name="odo_date" type="date" value="${todayStr()}" max="${todayStr()}"></div>
       </div>
       <div class="row-actions"><button class="btn primary" type="submit">Save bike</button><button class="btn ghost" type="button" data-action="modal-close">Cancel</button></div>
     </form>`);

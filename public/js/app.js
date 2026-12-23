@@ -386,6 +386,14 @@ const actions = {
     return redraw();
   },
   'modal-close'() { ui.modal = null; return redraw(); },
+  'menu-toggle'(el) {
+    const menu = document.getElementById('user-menu');
+    if (!menu) return;
+    const open = menu.hidden;
+    menu.hidden = !open;
+    el.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('.um-item')?.focus();
+  },
   'modal-backdrop'(el, ev) { if (ev.target === el) { ui.modal = null; return redraw(); } },
 
   // manager
@@ -496,6 +504,12 @@ const actions = {
 };
 
 document.addEventListener('click', (ev) => {
+  // close the account menu when tapping anywhere else
+  const menu = document.getElementById('user-menu');
+  if (menu && !menu.hidden && !ev.target.closest('.avatar-wrap')) {
+    menu.hidden = true;
+    document.querySelector('.avatar[aria-expanded]')?.setAttribute('aria-expanded', 'false');
+  }
   const el = ev.target.closest('[data-action]');
   if (!el || el.disabled) return;
   const fn = actions[el.dataset.action];
@@ -600,8 +614,16 @@ const forms = {
     const id = f.get('id');
     const row = { make_model: String(f.get('make_model')).trim(), reg: cleanReg(f.get('reg')), year: String(f.get('year') || '').trim(), colour: String(f.get('colour') || '').trim() };
     if (!row.make_model || !row.reg) { toast('Add the make, model and number plate', true); return; }
+    const odoText = String(f.get('odo') || '').trim();
+    const reading = odoText ? parseMiles(odoText) : null;
+    const readOn = String(f.get('odo_date') || todayStr());
+    if (odoText && reading == null) { toast('Enter the odometer as whole miles, e.g. 12450', true); return; }
+    if (readOn > todayStr()) { toast('The reading date cannot be in the future', true); return; }
     ui.modal = null;
-    return act(() => store.saveBike(row, id || undefined), 'Bike saved');
+    return act(async () => {
+      const saved = await store.saveBike(row, id || undefined);
+      if (reading != null) await store.addReading(saved?.id || id, reading, readOn);
+    }, reading != null ? 'Bike and reading saved' : 'Bike saved');
   },
   walkup(f) {
     const id = route().arg;
@@ -737,6 +759,13 @@ document.addEventListener('toggle', (ev) => {
 }, true);
 
 document.addEventListener('keydown', (ev) => {
+  const menu = document.getElementById('user-menu');
+  if (ev.key === 'Escape' && menu && !menu.hidden) {
+    menu.hidden = true;
+    const btn = document.querySelector('.avatar[aria-expanded]');
+    btn?.setAttribute('aria-expanded', 'false'); btn?.focus();
+    return;
+  }
   if (ev.key === 'Escape' && ui.modal) { ui.modal = null; redraw(); }
 });
 

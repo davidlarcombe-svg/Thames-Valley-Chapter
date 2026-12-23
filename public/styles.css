@@ -261,3 +261,15 @@ details.notice summary { cursor: pointer; min-height: 32px; }
 .month-group > .stack { margin-bottom: 8px; }
 .signin-chip { min-height: 40px; padding: 0 18px; border-radius: 999px; }
 @media (prefers-reduced-motion: reduce) { .month-group > summary::before { transition: none; } }
+
+/* account menu under the initials */
+.avatar-wrap { position: relative; }
+button.avatar { color: inherit; cursor: pointer; padding: 0; }
+.user-menu { position: absolute; right: 0; top: 48px; z-index: 50; min-width: 230px; padding: 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.user-menu[hidden] { display: none; }
+.um-name { font-weight: 600; }
+.um-item { display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: var(--text); font: inherit; padding: 12px 4px; min-height: 44px; text-decoration: none; cursor: pointer; }
+.um-item:first-of-type { margin-top: 6px; }
+/* ride page: are you coming */
+.coming .rsvp.big { justify-content: stretch; }
+.coming .rsvp.big .btn { flex: 1; }
