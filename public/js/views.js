@@ -62,19 +62,31 @@ const larcoCredit = (withLogo = false) => (withLogo
   ? html`<div class="larco">App created by<b><svg viewBox="0 0 68 68" width="22" height="22" aria-hidden="true"><rect x="4" y="4" width="60" height="60" rx="14" fill="#00a86b"/><path d="M20 16V48H50" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="24" r="6" fill="#ffd6e0"/></svg>Larco Apps</b>www.larcoapps.je</div>`
   : html`<p class="larco">App created by Larco Apps · www.larcoapps.je</p>`);
 
-export function authShell(content) {
+export function authShell(content, action = '') {
   return html`
     <header class="topbar solo">
       <span class="brand">
         <img src="icons/logo-96.png" alt="" width="40" height="40">
         <span class="brand-text"><b>THAMES VALLEY</b><small>CHAPTER</small></span>
       </span>
+      ${action}
     </header>
     <main id="main">${content}</main>`;
 }
 
 /** The home page for anyone who has not signed in: upcoming rides, nothing else. */
-export function publicRidesView({ rides }) {
+/** Rides grouped by month, each month folding open and shut. The first two months start open. */
+function monthGroups(groups, card, openMonths = {}) {
+  return groups.map((g, i) => {
+    const open = openMonths[g.key] ?? i < 2;
+    return html`<details class="month-group" data-month="${g.key}" ${attr(open, 'open')}>
+      <summary class="h2 month"><span>${g.label}</span><span class="month-count">${plural(g.rides.length, 'ride', 'rides')}</span></summary>
+      <div class="stack">${g.rides.map(card)}</div>
+    </details>`;
+  });
+}
+
+export function publicRidesView({ rides, openMonths = {} }) {
   const card = (r) => {
     const p = dateParts(r.ride_date);
     const cancelled = r.status === 'cancelled';
@@ -100,14 +112,9 @@ export function publicRidesView({ rides }) {
   return authShell(html`
     <h1 class="title">Upcoming rides</h1>
     <p class="muted">Open to everyone. No sign-in needed.</p>
-    ${rides.length ? groups.map((g) => html`<h2 class="h2 month">${g.label}</h2><div class="stack">${g.rides.map(card)}</div>`)
+    ${rides.length ? monthGroups(groups, card, openMonths)
       : html`<p class="empty">No rides are listed at the moment. Check back soon.</p>`}
-    <div class="card pub-signin">
-      <p><strong>${RIDER_FEATURES ? 'Club member?' : 'Road captain or club manager?'}</strong></p>
-      ${RIDER_FEATURES ? html`<p class="muted small">Sign in to say if you're coming, keep your bikes and odometer readings, and more.</p>` : ''}
-      <button class="btn primary block" type="button" data-action="show-signin">Sign in</button>
-    </div>
-    ${larcoCredit()}`);
+    ${larcoCredit()}`, html`<button class="btn primary small signin-chip" type="button" data-action="show-signin">Sign in</button>`);
 }
 
 export function signInView({ step, email, name, error }) {
@@ -227,7 +234,7 @@ export function ridesView({ rides }, ui) {
     <h1 class="title">Rides</h1>
     <div class="pills" role="group" aria-label="Show">${tab('upcoming', 'Upcoming')}${RIDER_FEATURES ? tab('going', "I'm going") : ''}${tab('past', 'Past')}</div>
     ${list.length
-      ? groups.map((g) => html`<h2 class="h2 month">${g.label}</h2><div class="stack">${g.rides.map((r) => rideCard(r, today))}</div>`)
+      ? monthGroups(groups, (r) => rideCard(r, today), ui.openMonths?.[ui.tab] || {})
       : html`<p class="empty">${empty}</p>`}
     ${larcoCredit()}`;
 }

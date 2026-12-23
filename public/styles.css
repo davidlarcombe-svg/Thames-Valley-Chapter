@@ -250,3 +250,14 @@ details.notice summary { cursor: pointer; min-height: 32px; }
 /* Larco Apps credit */
 .larco { text-align: center; color: var(--muted); font-size: 12px; margin-top: 18px; }
 .larco b { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--text); font-size: 15px; font-weight: 600; margin: 4px 0 2px; }
+
+/* months that fold open and shut */
+.month-group { margin-top: 6px; }
+.month-group > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 44px; }
+.month-group > summary::-webkit-details-marker { display: none; }
+.month-group > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; flex: none; }
+.month-group[open] > summary::before { transform: rotate(45deg); }
+.month-group > summary .month-count { margin-left: auto; color: var(--muted); font: 400 13px var(--body, inherit); letter-spacing: 0; text-transform: none; }
+.month-group > .stack { margin-bottom: 8px; }
+.signin-chip { min-height: 40px; padding: 0 18px; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .month-group > summary::before { transition: none; } }

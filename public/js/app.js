@@ -19,7 +19,7 @@ const readViewAs = () => { try { return localStorage.getItem('tvc-view-as'); } c
 let session = null;
 const thisYear = new Date().getFullYear();
 const ui = {
-  tab: 'upcoming', modal: null, signin: { step: 'email', email: '', name: '', error: '' },
+  tab: 'upcoming', openMonths: { public: {} }, modal: null, signin: { step: 'email', email: '', name: '', error: '' },
   claimError: '', report: { from: `${thisYear}-01-01`, to: todayStr() }, import: { text: '', result: null, numberFrom: 'auto' },
   summary: { from: `${thisYear}-01-01`, to: todayStr(), selected: new Set(), filter: 'all' }, odo: { round: '', filter: 'all' }, rides: { text: '', result: null }, regFilter: 'all',
 };
@@ -147,7 +147,7 @@ async function render() {
   const scroll = window.scrollY;
   try {
     if (location.hash === '#/public' || (!session && !ui.showSignin && ui.signin.step === 'email' && !ui.signin.error)) {
-      $app.innerHTML = V.publicRidesView({ rides: await store.listPublicRides() });
+      $app.innerHTML = V.publicRidesView({ rides: await store.listPublicRides(), openMonths: ui.openMonths.public });
       return;
     }
     if (!session) {
@@ -727,6 +727,14 @@ document.addEventListener('input', (ev) => {
     if (none) none.hidden = shown > 0;
   }
 });
+
+// Remember which months someone has opened or shut, so a redraw keeps them that way.
+document.addEventListener('toggle', (ev) => {
+  const el = ev.target;
+  if (!el.matches?.('details.month-group')) return;
+  const where = !session || location.hash === '#/public' ? 'public' : ui.tab;
+  (ui.openMonths[where] ||= {})[el.dataset.month] = el.open;
+}, true);
 
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && ui.modal) { ui.modal = null; redraw(); }
