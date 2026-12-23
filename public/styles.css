@@ -242,3 +242,8 @@ details.notice summary { cursor: pointer; min-height: 32px; }
 .sum-card a.ride-title:hover, .sum-card a.ride-title:focus-visible { text-decoration: underline; }
 .sum-card.is-new { border-color: var(--orange); }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+
+/* manager's "view as" switcher */
+.view-switch { margin-bottom: 16px; }
+.view-banner { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
+.linklike { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }

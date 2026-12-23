@@ -14,6 +14,8 @@ const $toast = document.getElementById('toast');
 
 let store;
 let me = null;
+let realMe = null;
+const readViewAs = () => { try { return localStorage.getItem('tvc-view-as'); } catch { return null; } };
 let session = null;
 const thisYear = new Date().getFullYear();
 const ui = {
@@ -152,8 +154,11 @@ async function render() {
       $app.innerHTML = V.signInView(ui.signin);
       return;
     }
-    me = await store.getMe();
+    realMe = await store.getMe();
     if (token !== renderToken) return;
+    // The club manager can look at the app as another level would see it (screen only; the database still knows who they are).
+    const viewAs = realMe.role === 'manager' && (store.mode === 'supabase' || window.__TVC_TEST_VIEW_AS) ? (readViewAs() || 'manager') : null;
+    me = viewAs && viewAs !== 'manager' ? { ...realMe, role: viewAs === 'member' ? 'rider' : viewAs, committee: false } : realMe;
     if (!me.approved) {
       $app.innerHTML = V.pendingView({ me, error: ui.claimError });
       return;
@@ -166,8 +171,9 @@ async function render() {
     const r = route();
     const pg = await getPage(r);
     if (token !== renderToken) return;
+    if (viewAs && (pg.active === 'rides' && r.name === 'rides' || pg.active === 'garage' && r.name === 'garage')) pg.content = html`${V.viewSwitcher(viewAs)}${pg.content}`;
     const pending = isManager(me.role) && store.mode === 'supabase' ? (await store.listMembers()).filter((m) => !m.approved).length : 0;
-    $app.innerHTML = V.page({ me, active: pg.active, mode: store.mode, pending }, pg.content);
+    $app.innerHTML = V.page({ me, active: pg.active, mode: store.mode, pending, viewAs }, pg.content);
     document.title = 'Thames Valley Chapter';
     if (ui.keepScroll) { window.scrollTo(0, scroll); ui.keepScroll = false; }
     applyRegFilter();
@@ -474,6 +480,12 @@ const actions = {
   'signin-restart'() { ui.signin = { step: 'email', email: ui.signin.email, name: ui.signin.name, error: '' }; return render(); },
   refresh() { return render(); },
   async signout() { await store.signOut(); session = null; me = null; ui.showSignin = false; ui.signin = { step: 'email', email: '', name: '', error: '' }; location.hash = '#/'; return render(); },
+
+  'view-as'(el) {
+    try { if (el.dataset.level === 'manager') localStorage.removeItem('tvc-view-as'); else localStorage.setItem('tvc-view-as', el.dataset.level); } catch { /* private mode */ }
+    toast(`Now viewing as ${el.dataset.level === 'manager' ? 'club manager' : el.textContent.trim().toLowerCase()}`);
+    return render();
+  },
 
   // demo only
   'demo-level'(el) { store.demo.setLevel(el.dataset.level); toast(`Now viewing as ${el.textContent.trim().toLowerCase()}`); location.hash = '#/garage'; return render(); },

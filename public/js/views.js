@@ -17,7 +17,17 @@ const num = (n) => Number(n || 0).toLocaleString('en-GB');
 // Page frame
 // ---------------------------------------------------------------------------
 
-export function page({ me, active, mode, pending = 0 }, content, modal = '') {
+/** Club manager only: look at the app as a member, road captain or head road captain would. Changes nothing in the database. */
+export function viewSwitcher(viewAs) {
+  const opt = (level, label) => html`<button type="button" class="pill ${viewAs === level ? 'on' : ''}" data-action="view-as" data-level="${level}" aria-pressed="${(viewAs === level) ? 'true' : 'false'}">${label}</button>`;
+  return html`<div class="card view-switch">
+    <p class="label">View the app as</p>
+    <div class="pills" role="group" aria-label="View the app as">${opt('member', 'Member')}${opt('captain', 'Road captain')}${opt('head_captain', 'Head road captain')}${opt('manager', 'Club manager')}</div>
+    <p class="muted small">Only you can see this. It changes what's shown on screen, not anyone's access.</p>
+  </div>`;
+}
+
+export function page({ me, active, mode, pending = 0, viewAs = null }, content, modal = '') {
   const items = [
     ['rides', '#/', 'Rides', icon.rides],
     isStaff(me.role) && ['checkin', '#/checkin', 'Check-in', icon.checkin],
@@ -26,6 +36,7 @@ export function page({ me, active, mode, pending = 0 }, content, modal = '') {
   ].filter(Boolean);
   return html`
     ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${DEMO_FORCED ? html` · <a href="?demo=0#/">leave the demo</a>` : RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
+    ${viewAs && viewAs !== 'manager' ? html`<div class="demo-banner view-banner">Viewing as ${LEVELS[viewAs]} · <button type="button" class="linklike" data-action="view-as" data-level="manager">back to club manager</button></div>` : ''}
     <header class="topbar">
       <a class="brand" href="#/" aria-label="Thames Valley Chapter, home">
         <img src="icons/logo-96.png" alt="" width="40" height="40">
