@@ -45,6 +45,12 @@ export function page({ me, active, mode, pending = 0 }, content, modal = '') {
 }
 
 /** Frame for screens shown before someone is signed in / approved. */
+/** Larco Apps credit: logo on the sign-in screen, one text line on the rides home pages.
+ *  The address is plain text for now. Once the domain is registered, make it a link. */
+const larcoCredit = (withLogo = false) => (withLogo
+  ? html`<div class="larco">App created by<b><svg viewBox="0 0 68 68" width="22" height="22" aria-hidden="true"><rect x="4" y="4" width="60" height="60" rx="14" fill="#00a86b"/><path d="M20 16V48H50" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="24" r="6" fill="#ffd6e0"/></svg>Larco Apps</b>www.larcoapps.je</div>`
+  : html`<p class="larco">App created by Larco Apps · www.larcoapps.je</p>`);
+
 export function authShell(content) {
   return html`
     <header class="topbar solo">
@@ -89,7 +95,8 @@ export function publicRidesView({ rides }) {
       <p><strong>${RIDER_FEATURES ? 'Club member?' : 'Road captain or club manager?'}</strong></p>
       ${RIDER_FEATURES ? html`<p class="muted small">Sign in to say if you're coming, keep your bikes and odometer readings, and more.</p>` : ''}
       <button class="btn primary block" type="button" data-action="show-signin">Sign in</button>
-    </div>`);
+    </div>
+    ${larcoCredit()}`);
 }
 
 export function signInView({ step, email, name, error }) {
@@ -114,7 +121,8 @@ export function signInView({ step, email, name, error }) {
           <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required value="${email || ''}"></div>
         <button class="btn primary block" type="submit">Email me a sign-in link</button>
       </form>
-    `}`);
+    `}
+    ${larcoCredit(true)}`);
 }
 
 export function pendingView({ me, error }) {
@@ -209,7 +217,8 @@ export function ridesView({ rides }, ui) {
     <div class="pills" role="group" aria-label="Show">${tab('upcoming', 'Upcoming')}${RIDER_FEATURES ? tab('going', "I'm going") : ''}${tab('past', 'Past')}</div>
     ${list.length
       ? groups.map((g) => html`<h2 class="h2 month">${g.label}</h2><div class="stack">${g.rides.map((r) => rideCard(r, today))}</div>`)
-      : html`<p class="empty">${empty}</p>`}`;
+      : html`<p class="empty">${empty}</p>`}
+    ${larcoCredit()}`;
 }
 
 // ---------------------------------------------------------------------------
