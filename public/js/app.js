@@ -100,6 +100,12 @@ async function getPage(r) {
     case 'news': {
       return { active: 'home', content: V.newsView({ items: await store.listNews(), canEdit: isManager(me.role), editing: ui.newsEditing }) };
     }
+    case 'committee': {
+      if (!(me.committee || isManager(me.role))) return notAvailable('The committee calendar is for committee members and the club manager.');
+      const items = await store.listMeetings();
+      ui.meetings = items;
+      return { active: 'manage', content: V.committeeView({ items, editing: ui.meetingEditing, adding: ui.meetingAdding }) };
+    }
     case 'manage': {
       if (!isReviewer(me.role) && !canSetLevels(me)) return notAvailable('This is for the club manager, head road captain and committee.');
       const [members, recent] = await Promise.all([
@@ -185,7 +191,9 @@ async function render() {
     if (token !== renderToken) return;
     // The club manager can look at the app as another level would see it (screen only; the database still knows who they are).
     const viewAs = realMe.role === 'manager' && (store.mode === 'supabase' || window.__TVC_TEST_VIEW_AS) ? (readViewAs() || 'manager') : null;
-    me = viewAs && viewAs !== 'manager' ? { ...realMe, role: viewAs === 'member' ? 'rider' : viewAs, committee: false } : realMe;
+    me = viewAs && viewAs !== 'manager'
+      ? { ...realMe, role: viewAs === 'member' || viewAs === 'committee' ? 'rider' : viewAs, committee: viewAs === 'committee' }
+      : realMe;
     if (!me.approved) {
       $app.innerHTML = V.pendingView({ me, error: ui.claimError });
       return;
@@ -413,6 +421,28 @@ const actions = {
     return redraw();
   },
   'modal-close'() { ui.modal = null; return redraw(); },
+  'meeting-add'() { ui.meetingAdding = true; ui.meetingEditing = null; return redraw().then(() => document.getElementById('md')?.focus()); },
+  'meeting-edit'(el) { ui.meetingEditing = el.dataset.id; ui.meetingAdding = false; return redraw(); },
+  'meeting-cancel'() { ui.meetingEditing = null; ui.meetingAdding = false; return redraw(); },
+  'meeting-delete'(el) {
+    if (!confirm('Delete this meeting?')) return;
+    return act(() => store.deleteMeeting(el.dataset.id), 'Meeting deleted');
+  },
+  'meeting-ics'(el) {
+    const m = (ui.meetings || []).find((x) => x.id === el.dataset.id);
+    if (!m) return;
+    const d = m.meet_on.replace(/-/g, '');
+    const t = (m.meet_time || '19:00').slice(0, 5).replace(':', '');
+    const end = String(Number(t.slice(0, 2)) + 2).padStart(2, '0') + t.slice(2);
+    const esc = (s) => String(s || '').replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Thames Valley Chapter//Ride app//EN', 'BEGIN:VEVENT',
+      `UID:${m.id}@thames-valley-chapter`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
+      m.meet_time ? `DTSTART;TZID=Europe/London:${d}T${t}00` : `DTSTART;VALUE=DATE:${d}`,
+      m.meet_time ? `DTEND;TZID=Europe/London:${d}T${Number(end.slice(0, 2)) > 23 ? '2359' : end}00` : '',
+      `SUMMARY:${esc(m.title)}`, `LOCATION:${esc(m.place)}`, m.notes ? `DESCRIPTION:${esc(m.notes)}` : '',
+      'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+    download(`${m.title} ${m.meet_on}.ics`, ics, 'text/calendar;charset=utf-8');
+  },
   'news-edit'(el) { ui.newsEditing = el.dataset.id; return redraw(); },
   'news-cancel'() { ui.newsEditing = null; return redraw(); },
   'news-delete'(el) {
@@ -516,7 +546,11 @@ const actions = {
   approve(el) { return act(() => store.approveMember(el.dataset.id), 'Member approved'); },
 
   // sign-in
-  'show-signin'() { ui.showSignin = true; return render(); },
+  'show-signin'() {
+    ui.showSignin = true;
+    if (location.hash && location.hash !== '#/') { location.hash = '#/'; return; } // the hash change draws the sign-in screen
+    return render();
+  },
   'go-home'() {
     ui.showSignin = false; ui.modal = null; ui.signin = { step: 'email', email: '', name: '', error: '' };
     if (location.hash === '#/' || location.hash === '') return render();
@@ -644,6 +678,13 @@ const forms = {
     if (from > to) { toast('The start date is after the end date', true); return; }
     Object.assign(ui.summary, { from, to });
     return render();
+  },
+  meeting(f, form) {
+    const row = { title: String(f.get('title') || '').trim(), meet_on: String(f.get('meet_on') || ''), meet_time: String(f.get('meet_time') || ''), place: String(f.get('place') || '').trim(), notes: String(f.get('notes') || '').trim() };
+    if (!row.title || !row.meet_on || !row.place) { toast('Add what, the date and where', true); return; }
+    const id = form.dataset.id || undefined;
+    ui.meetingEditing = null; ui.meetingAdding = false;
+    return act(() => store.saveMeeting(row, id), id ? 'Meeting updated' : 'Meeting added');
   },
   news(f, form) {
     const row = { title: String(f.get('title') || '').trim(), body: String(f.get('body') || '').trim(), published_on: String(f.get('published_on') || todayStr()) };

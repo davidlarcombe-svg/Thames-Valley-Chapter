@@ -129,6 +129,13 @@ export function createSupabaseStore(sb) {
     /** Upcoming rides for anyone, signed in or not. No member data. */
     async listPublicRides() { return ok(await sb.rpc('public_rides')); },
     async listNews() { return ok(await sb.rpc('public_news')); },
+    async listMeetings() { return ok(await sb.from('committee_meetings').select('*').order('meet_on').order('meet_time').limit(500)); },
+    async saveMeeting(row, id) {
+      const clean = { title: row.title, meet_on: row.meet_on, meet_time: row.meet_time || null, place: row.place, notes: row.notes || null };
+      if (id) ok(await sb.from('committee_meetings').update(clean).eq('id', id));
+      else ok(await sb.from('committee_meetings').insert(clean));
+    },
+    async deleteMeeting(id) { ok(await sb.from('committee_meetings').delete().eq('id', id)); },
     async saveNews(row, id) {
       const clean = { title: row.title, body: row.body, published_on: row.published_on };
       if (id) ok(await sb.from('news').update(clean).eq('id', id));

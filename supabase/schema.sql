@@ -596,6 +596,9 @@ as $$
 begin
   if not public.is_staff() then raise exception 'Only road captains and the club manager can do that' using errcode = '42501'; end if;
   if p_distance is not null and (p_distance < 0 or p_distance > 2000) then raise exception 'Distance must be between 0 and 2000 miles'; end if;
+  if (select ride_date from public.rides where id = p_ride) > (now() at time zone 'Europe/London')::date then
+    raise exception 'A ride can only be finished on the day or afterwards';
+  end if;
   update public.rides
      set register_closed = true, distance_miles = coalesce(p_distance, distance_miles),
          finished_at = now(), reviewed_at = null, reviewed_by = null   -- a newly finished ride is new to review
@@ -981,3 +984,27 @@ as $$
 $$;
 revoke execute on function public.public_news() from public;
 grant  execute on function public.public_news() to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Committee calendar: committee members and the club manager only.
+-- ---------------------------------------------------------------------------
+create table public.committee_meetings (
+  id         uuid primary key default gen_random_uuid(),
+  title      text not null check (char_length(title) between 1 and 120),
+  meet_on    date not null,
+  meet_time  time,
+  place      text not null check (char_length(place) between 1 and 200),
+  notes      text check (char_length(notes) <= 2000),
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  constraint committee_meetings_created_by_fkey foreign key (created_by) references public.profiles (id) on delete set null
+);
+create index committee_meetings_date_idx on public.committee_meetings (meet_on);
+alter table public.committee_meetings enable row level security;
+revoke all on public.committee_meetings from anon;
+grant select, insert, update, delete on public.committee_meetings to authenticated;
+create policy committee_meetings_select on public.committee_meetings for select to authenticated using (public.is_committee() or public.is_manager());
+create policy committee_meetings_insert on public.committee_meetings for insert to authenticated with check (public.is_committee() or public.is_manager());
+create policy committee_meetings_update on public.committee_meetings for update to authenticated
+  using (public.is_committee() or public.is_manager()) with check (public.is_committee() or public.is_manager());
+create policy committee_meetings_delete on public.committee_meetings for delete to authenticated using (public.is_committee() or public.is_manager());

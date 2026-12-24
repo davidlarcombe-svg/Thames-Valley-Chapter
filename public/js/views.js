@@ -22,7 +22,7 @@ export function viewSwitcher(viewAs) {
   const opt = (level, label) => html`<button type="button" class="pill ${viewAs === level ? 'on' : ''}" data-action="view-as" data-level="${level}" aria-pressed="${(viewAs === level) ? 'true' : 'false'}">${label}</button>`;
   return html`<div class="card view-switch">
     <p class="label">View the app as</p>
-    <div class="pills" role="group" aria-label="View the app as">${opt('member', 'Member')}${opt('captain', 'Road captain')}${opt('head_captain', 'Head road captain')}${opt('manager', 'Club manager')}</div>
+    <div class="pills" role="group" aria-label="View the app as">${opt('member', 'Member')}${opt('committee', 'Committee')}${opt('captain', 'Road captain')}${opt('head_captain', 'Head road captain')}${opt('manager', 'Club manager')}</div>
     <p class="muted small">Only you can see this. It changes what's shown on screen, not anyone's access.</p>
   </div>`;
 }
@@ -167,7 +167,7 @@ export function publicRidesView({ rides, openMonths = {} }) {
   return authShell(html`
     <a class="back" href="#/">${icon.back} Home</a>
     <h1 class="title">Upcoming rides</h1>
-    <p class="muted">Open to everyone. No sign-in needed.</p>
+    <p class="muted">Open to everyone, guests welcomed.</p>
     ${rides.length ? monthGroups(groups, card, openMonths)
       : html`<p class="empty">No rides are listed at the moment. Check back soon.</p>`}
     ${larcoCredit()}`, html`<button class="btn primary small signin-chip" type="button" data-action="show-signin">Sign in</button>`);
@@ -270,7 +270,7 @@ function rideCard(r, today) {
       </div>
       ${RIDER_FEATURES ? html`<div class="ride-foot">
         <span class="muted">${plural(r.going_count, 'rider', 'riders')} ${past ? 'went' : 'going'}</span>
-        ${cancelled || past || r.status === 'draft' ? '' : rsvpButtons(r)}
+        ${cancelled || past || r.status === 'draft' ? '' : r.register_closed ? html`<span class="badge">Finished</span>` : rsvpButtons(r)}
       </div>` : ''}
     </article>`;
 }
@@ -310,7 +310,7 @@ export function rideView({ me, ride, going, bikes }) {
   const cancelled = ride.status === 'cancelled';
   const st = ride.my_signup?.status || '';
   const mine = st === 'going';
-  const open = !past && !cancelled && ride.status !== 'draft';
+  const open = !past && !cancelled && ride.status !== 'draft' && !ride.register_closed;
   const selected = mine ? ride.my_signup.bike_id || '' : (bikes.find((b) => b.is_default) || bikes[0])?.id || '';
   return html`
     <a class="back" href="#/rides">${icon.back} Rides</a>
@@ -320,6 +320,7 @@ export function rideView({ me, ride, going, bikes }) {
     ${ride.captain_name ? html`<p class="muted">Road captain: <strong>${ride.captain_name}</strong></p>` : ''}
     ${ride.distance_miles ? html`<p class="muted">Distance: about <strong>${num(ride.distance_miles)} miles</strong></p>` : ''}
     ${cancelled ? html`<div class="notice danger" role="alert">This ride has been cancelled.</div>` : ''}
+    ${ride.register_closed && !cancelled ? html`<div class="notice" role="status">This ride has been finished, so replies are closed.</div>` : ''}
 
     <section class="card route" aria-label="Route">
       <div class="stop">
@@ -505,7 +506,9 @@ export function registerView({ me, reg }, ui) {
       <button class="btn outline" type="button" data-action="walkup-open" ${attr(!canEdit, 'disabled')}>+ Add rider</button>
       ${closed
         ? (isManager(me.role) ? html`<button class="btn primary" type="button" data-action="register-toggle" data-id="${ride.id}" data-closed="1">Reopen register</button>` : '')
-        : html`<button class="btn primary" type="button" data-action="finish-open">Finish ride</button>`}
+        : ride.ride_date > todayStr()
+          ? html`<button class="btn primary" type="button" disabled title="You can finish a ride on the day">Finish on ${shortDate(ride.ride_date)}</button>`
+          : html`<button class="btn primary" type="button" data-action="finish-open">Finish ride</button>`}
     </div>
     ${ui.modal?.type === 'walkup' ? walkupModal(ui.modal) : ''}
     ${ui.modal?.type === 'pillion' ? pillionModal(ui.modal) : ''}
@@ -623,6 +626,52 @@ export function directoryResults(list, q, done) {
 // Garage (profile, bikes, odometer)
 // ---------------------------------------------------------------------------
 
+/** Committee meetings: upcoming first, past ones folded away. Committee and club manager only. */
+export function committeeView({ items, editing = null, adding = false }) {
+  const today = todayStr();
+  const upcoming = items.filter((m) => m.meet_on >= today);
+  const past = items.filter((m) => m.meet_on < today).reverse();
+  const form = (m) => html`
+    <form class="card stack" data-form="meeting" data-id="${m?.id || ''}">
+      <h2 class="h2">${m ? 'Edit meeting' : 'Add a meeting'}</h2>
+      <div class="field"><label for="mt">What</label><input id="mt" name="title" required maxlength="120" value="${m?.title || 'Committee meeting'}"></div>
+      <div class="two-col">
+        <div class="field"><label for="md">Date</label><input id="md" name="meet_on" type="date" required value="${m?.meet_on || ''}"></div>
+        <div class="field"><label for="mh">Time</label><input id="mh" name="meet_time" type="time" value="${m?.meet_time ? hhmm(m.meet_time) : '19:30'}"></div>
+      </div>
+      <div class="field"><label for="mp">Where</label><input id="mp" name="place" required maxlength="200" value="${m?.place || ''}" placeholder="e.g. The Swan, Pangbourne, or Zoom"></div>
+      <div class="field"><label for="mn">Notes <span class="muted">(optional)</span></label><textarea id="mn" name="notes" rows="3" maxlength="2000">${m?.notes || ''}</textarea></div>
+      <div class="row-actions"><button class="btn primary" type="submit">Save</button>
+        <button class="btn ghost" type="button" data-action="meeting-cancel">Cancel</button></div>
+    </form>`;
+  const item = (m) => (editing === m.id ? form(m) : html`
+    <article class="card ride">
+      <div class="ride-top">
+        <div class="datebox" aria-hidden="true"><span class="mon">${dateParts(m.meet_on).mon}</span><span class="day">${dateParts(m.meet_on).day}</span><span class="dow">${dateParts(m.meet_on).dow}</span></div>
+        <div class="ride-main">
+          <h3 class="ride-title">${m.title}</h3>
+          <p class="muted">${longDate(m.meet_on)}${m.meet_time ? ` · ${hhmm(m.meet_time)}` : ''}</p>
+          <p>${m.place} · <a class="link" href="${mapsLink(m.place)}" target="_blank" rel="noopener">Map</a></p>
+          ${m.notes ? html`<p class="muted news-body">${m.notes}</p>` : ''}
+        </div>
+      </div>
+      <div class="row-actions">
+        <button class="btn ghost small" type="button" data-action="meeting-ics" data-id="${m.id}">Add to my calendar</button>
+        <button class="btn ghost small" type="button" data-action="meeting-edit" data-id="${m.id}">Edit</button>
+        <button class="btn ghost small" type="button" data-action="meeting-delete" data-id="${m.id}">Delete</button>
+      </div>
+    </article>`);
+  return html`
+    <a class="back" href="#/manage">${icon.back} Manage</a>
+    <p class="eyebrow">Committee only</p>
+    <h1 class="title">Committee calendar</h1>
+    ${adding ? form(null) : html`<button class="btn primary" type="button" data-action="meeting-add">+ Add a meeting</button>`}
+    <h2 class="h2">Coming up</h2>
+    ${upcoming.length ? html`<div class="stack">${upcoming.map(item)}</div>` : html`<p class="empty">No meetings in the diary.</p>`}
+    ${past.length ? html`<details class="month-group"><summary class="h2 month"><span>Past meetings</span><span class="month-count">${past.length}</span></summary><div class="stack">${past.map(item)}</div></details>` : ''}
+    <p class="muted small">Only committee members and the club manager can see this. Email reminders can be added once the club's email sender is set up.</p>`;
+}
+
 /** The Manage tab: the club manager's, head road captain's and committee's screens in one place. */
 export function manageView({ me, pending = 0, newToReview = 0 }) {
   const card = (href, title, text, badge = '') => html`<a class="card link-card" href="${href}"><div><p class="ride-title">${title}</p><p class="muted">${text}</p></div>${badge}</a>`;
@@ -636,6 +685,7 @@ export function manageView({ me, pending = 0, newToReview = 0 }) {
       ${mgr ? card('#/new', 'Post a ride', 'Add a single ride to the calendar') : ''}
       ${mgr ? card('#/import-rides', 'Import rides', 'The whole calendar from Excel, CSV or a calendar file') : ''}` : ''}
     ${mgr ? html`<h2 class="h2">Club</h2>${card('#/news', 'News', 'Post club news for everyone to see')}` : ''}
+    ${me.committee || mgr ? html`<h2 class="h2">Committee</h2>${card('#/committee', 'Committee calendar', 'Committee meetings: when and where')}` : ''}
     ${mgr || canSetLevels(me) ? html`<h2 class="h2">Members</h2>` : ''}
     ${canSetLevels(me) ? card('#/members', 'Members and levels', mgr ? 'Approve people, set Road captain, Head road captain and Committee' : 'Choose who is a Road captain', pending ? html`<span class="badge accent">${pending} waiting</span>` : '') : ''}
     ${mgr ? html`
@@ -725,7 +775,7 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
       <h2 class="h2">Demo controls</h2>
       <div class="card stack">
         <p class="muted">See the app as each kind of person:</p>
-        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? levelBtn('member') : ''}${RIDER_FEATURES ? levelBtn('committee_captain') : ''}${levelBtn('captain')}${levelBtn('head_captain')}${levelBtn('manager')}</div>
+        <div class="pills" role="group" aria-label="View the app as">${RIDER_FEATURES ? levelBtn('member') : ''}${RIDER_FEATURES ? levelBtn('committee') : ''}${RIDER_FEATURES ? levelBtn('committee_captain') : ''}${levelBtn('captain')}${levelBtn('head_captain')}${levelBtn('manager')}</div>
         <button class="btn outline" type="button" data-action="demo-reset">Reset sample data</button>
       </div>` : ''}
 
