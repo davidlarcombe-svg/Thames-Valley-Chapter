@@ -105,7 +105,6 @@ export function homeBody({ signedIn = false, latestNews = null }) {
       ${signedIn ? '' : html`<div class="home-top"><button class="btn primary small signin-chip" type="button" data-action="show-signin">Sign in</button></div>`}
       <div class="home-hero">
         <img class="home-logo" src="icons/icon-512.png" alt="Thames Valley Chapter" width="220" height="220">
-        <p class="home-name"><b>THAMES VALLEY</b><span>CHAPTER</span></p>
       </div>
       <nav class="home-buttons" aria-label="Main">
         <a class="btn primary block big" href="${signedIn ? '#/' : '#/public'}">Upcoming rides</a>
