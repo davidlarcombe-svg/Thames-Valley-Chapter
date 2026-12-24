@@ -304,3 +304,19 @@ main.home > div.home { min-height: 100vh; min-height: 100dvh; padding-bottom: en
 .card.meet[open] > summary::after { transform: rotate(-135deg); }
 .meet-body { padding: 10px 0 4px; display: flex; flex-direction: column; gap: 6px; }
 .email-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+/* emails panel, committee replies, cancel reasons */
+.email-panel > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 44px; }
+.email-panel > summary::-webkit-details-marker { display: none; }
+.email-panel > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); flex: none; }
+.email-panel[open] > summary::before { transform: rotate(45deg); }
+.email-panel[open] > summary { margin-bottom: 10px; }
+.pills.chosen { list-style: none; padding: 0; margin: 0; }
+.replies { display: grid; gap: 6px; margin: 6px 0; }
+.replies dt { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.replies dd { margin: 0; }
+.radio { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.radio input { width: 20px; height: 20px; accent-color: var(--orange); }
+fieldset.field { border: 0; padding: 0; margin: 0; }
+fieldset.field legend { font-weight: 600; margin-bottom: 4px; }
+.btn.primary.danger { background: var(--red); border-color: var(--red); color: #fff; }

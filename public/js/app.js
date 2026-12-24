@@ -19,10 +19,21 @@ let realMe = null;
 const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 /** Keep what's been typed in the email form when the screen redraws. */
 function saveMailDraft() {
-  ui.mail ||= { audience: 'everyone' };
+  ui.mail ||= {};
   const su = document.getElementById('esu'); const bo = document.getElementById('ebo');
   if (su) ui.mail.subject = su.value;
   if (bo) ui.mail.body = bo.value;
+  const panel = document.querySelector('details[data-panel="email"]');
+  if (panel) ui.mail.open = panel.open;
+}
+/** What the email panel needs: group sizes, the member list for "Individuals", and what has been sent. */
+async function loadMail() {
+  ui.mail ||= {};
+  const [counts, sent, members] = await Promise.all([
+    store.emailCounts().catch(() => null), store.listEmails().catch(() => []), store.emailMemberList().catch(() => []),
+  ]);
+  ui.mail.counts = counts;
+  return { mail: ui.mail, counts, sent, members, mailReady: !!(window.APP_CONFIG || {}).EMAIL_READY };
 }
 const readViewAs = () => { try { return localStorage.getItem('tvc-view-as'); } catch { return null; } };
 let session = null;
@@ -75,7 +86,7 @@ async function getPage(r) {
     case 'ride': {
       const [data, bikes] = await Promise.all([store.getRide(r.arg), store.listBikes()]);
       if (!data) return { active: 'rides', content: V.messageView('Ride not found', 'It may have been removed or not published yet.') };
-      return { active: 'rides', content: V.rideView({ me, ride: data.ride, going: data.going, bikes }) };
+      return { active: 'rides', content: V.rideView({ me, ride: data.ride, going: data.going, bikes, modal: ui.modal }) };
     }
     case 'checkin': {
       if (!staff) return notAvailable('Check-in is for road captains and the club manager.');
@@ -110,11 +121,13 @@ async function getPage(r) {
     }
     case 'committee': {
       if (!(me.committee || isManager(me.role))) return notAvailable('The committee calendar is for committee members and the club manager.');
-      const [items, counts, sent] = await Promise.all([store.listMeetings(), store.emailCounts().catch(() => null), store.listEmails().catch(() => [])]);
+      const [items, mailArgs, committee, replies] = await Promise.all([store.listMeetings(), loadMail(), store.listCommittee().catch(() => []), store.listMeetingReplies().catch(() => [])]);
       ui.meetings = items;
-      ui.mail ||= { audience: 'everyone' };
-      ui.mail.counts = counts;
-      return { active: 'manage', content: V.committeeView({ items, editing: ui.meetingEditing, adding: ui.meetingAdding, showAll: ui.meetingsAll, mail: ui.mail, counts, sent, mailReady: !!(window.APP_CONFIG || {}).EMAIL_READY }) };
+      return { active: 'manage', content: V.committeeView({ me, items, editing: ui.meetingEditing, adding: ui.meetingAdding, showAll: ui.meetingsAll, committee, replies, openMeeting: ui.openMeeting, ...mailArgs }) };
+    }
+    case 'emails': {
+      if (!(me.committee || isReviewer(me.role))) return notAvailable('Emails are for the committee, the head road captain and the club manager.');
+      return { active: 'manage', content: V.emailsView({ me, ...(await loadMail()) }) };
     }
     case 'manage': {
       if (!isReviewer(me.role) && !canSetLevels(me)) return notAvailable('This is for the club manager, head road captain and committee.');
@@ -283,6 +296,14 @@ function applyOdoFilter() {
 // ---------------------------------------------------------------------------
 // Spreadsheets
 // ---------------------------------------------------------------------------
+let logoCache;
+/** The club logo for the Excel front cover (a smaller copy of the app icon). */
+async function logoBytes() {
+  if (logoCache !== undefined) return logoCache;
+  try { logoCache = new Uint8Array(await (await fetch('icons/icon-192.png')).arrayBuffer()); } catch { logoCache = null; }
+  return logoCache;
+}
+const niceDay = (d) => { const [y, m, dd] = String(d).split('-'); return `${dd}/${m}/${y}`; };
 /** One Excel file for the rides between two dates; with rideIds, only those rides. */
 async function masterWorkbook(from, to, rideIds = null) {
   let [rides, people, incidents] = await Promise.all([store.rideSummaries(from, to), store.listAttendance(from, to), store.listIncidents(from, to)]);
@@ -291,7 +312,35 @@ async function masterWorkbook(from, to, rideIds = null) {
     rides = rides.filter((r) => keep.has(r.ride_id)); people = people.filter((p) => keep.has(p.ride_id)); incidents = incidents.filter((i) => keep.has(i.ride_id));
   }
   const yn = (b) => (b ? 'Yes' : 'No');
+  const total = (k) => rides.reduce((n, r) => n + Number(r[k] || 0), 0);
+  const one = rides.length === 1 ? rides[0] : null;
+  const logo = await logoBytes();
+  const cover = {
+    name: 'Cover',
+    cover: {
+      image: logo ? { bytes: logo, width: 170, height: 170 } : null,
+      lines: [
+        { text: 'Thames Valley Chapter', style: 'title' },
+        { text: one ? one.title : 'Ride data', style: 'subtitle' },
+        null,
+        one ? { text: 'Date of ride', style: 'label', value: one.ride_date, type: 'date' }
+          : { text: 'Rides from', style: 'label', value: `${niceDay(from)} to ${niceDay(to)}` },
+        one ? { text: 'Road captain', style: 'label', value: one.captain_name || 'Not set' } : { text: 'Rides', style: 'label', value: rides.length, type: 'number' },
+        { text: 'Distance (miles)', style: 'label', value: one ? one.distance_miles ?? 'Not set' : total('distance_miles'), type: one && one.distance_miles == null ? 'text' : 'number' },
+        { text: 'Riders', style: 'label', value: total('riders'), type: 'number' },
+        { text: 'Pillions', style: 'label', value: total('pillions'), type: 'number' },
+        { text: 'Guests', style: 'label', value: total('guests'), type: 'number' },
+        { text: 'Total people', style: 'label', value: total('total_people'), type: 'number' },
+        { text: 'Rider miles', style: 'label', value: total('rider_miles'), type: 'number' },
+        { text: 'Incidents', style: 'label', value: total('incidents'), type: 'number' },
+        null,
+        { text: 'Downloaded', style: 'label', value: todayStr(), type: 'date' },
+        { text: 'The Rides, Attendance and Incidents sheets hold the detail.' },
+      ],
+    },
+  };
   return buildXlsx([
+    cover,
     {
       name: 'Rides',
       columns: [
@@ -432,8 +481,14 @@ const actions = {
   },
   'modal-close'() { ui.modal = null; return redraw(); },
   'meetings-all'() { ui.meetingsAll = !ui.meetingsAll; return redraw(); },
-  'email-pick'(el) { saveMailDraft(); ui.mail.member = { member_number: el.dataset.number, full_name: el.dataset.name }; return redraw(); },
-  'email-unpick'() { saveMailDraft(); ui.mail.member = null; return redraw(); },
+  'email-remove-person'(el) { saveMailDraft(); ui.mail.people = (ui.mail.people || []).filter((p) => p.member_number !== el.dataset.number); return redraw(); },
+  'cancel-open'(el) { ui.modal = { type: 'cancel', id: el.dataset.id, reason: 'weather' }; return redraw(); },
+  async 'meeting-reply'(el) {
+    const mine = (await store.listMeetingReplies()).find((r) => r.meeting_id === el.dataset.id && r.member_id === me.id);
+    const attending = el.dataset.attending === '1';
+    ui.openMeeting = el.dataset.id;
+    return act(() => store.setMeetingReply(el.dataset.id, mine?.attending === attending ? null : attending), mine?.attending === attending ? 'Answer cleared' : attending ? "You're attending" : "Thanks, we've noted you can't make it");
+  },
   'meeting-add'() { ui.meetingAdding = true; ui.meetingEditing = null; return redraw().then(() => document.getElementById('md')?.focus()); },
   'meeting-edit'(el) { ui.meetingEditing = el.dataset.id; ui.meetingAdding = false; return redraw(); },
   'meeting-cancel'() { ui.meetingEditing = null; ui.meetingAdding = false; return redraw(); },
@@ -693,22 +748,36 @@ const forms = {
     return render();
   },
   async email(f) {
-    const m = ui.mail || {};
+    saveMailDraft();
+    const m = ui.mail;
     const audience = String(f.get('audience') || 'everyone');
     const subject = String(f.get('subject') || '').trim();
     const body = String(f.get('body') || '').trim();
-    if (audience === 'member' && !m.member) { toast('Choose the member to send to', true); return; }
+    const people = m.people || [];
+    if (audience === 'individuals' && !people.length) { toast('Choose at least one person', true); return; }
     if (!subject || !body) { toast('Add a subject and a message', true); return; }
-    const n = audience === 'member' ? 1 : m.counts?.[audience] ?? 0;
-    const who = audience === 'member' ? m.member.full_name : ({ everyone: 'everyone', captains: 'all road captains', committee: 'the committee' })[audience];
+    const n = audience === 'individuals' ? people.length : m.counts?.[audience] ?? 0;
+    const who = audience === 'individuals' ? (people.length === 1 ? people[0].full_name : `${people.length} people`) : ({ everyone: 'everyone', captains: 'all road captains', committee: 'the committee' })[audience];
     if (!n) { toast('Nobody to send to in that group yet', true); return; }
-    if (!confirm(`Send "${subject}" to ${who}${audience === 'member' ? '' : ` (${n} ${n === 1 ? 'person' : 'people'})`}?`)) return;
+    if (!confirm(`Send "${subject}" to ${who}${audience === 'individuals' ? '' : ` (${n} ${n === 1 ? 'person' : 'people'})`}?`)) return;
     try {
-      await store.queueEmail({ audience, member: m.member?.member_number, subject, body });
-      ui.mail = { audience: 'everyone' };
+      await store.queueEmail({ audience, members: people.map((p) => p.member_number), subject, body });
+      ui.mail = { open: true };
       toast((window.APP_CONFIG || {}).EMAIL_READY ? 'Email sent' : 'Email queued. It goes out once the email sender is set up');
     } catch (e) { fail(e); }
     return redraw();
+  },
+  cancel(f) {
+    const reason = String(f.get('reason') || 'weather');
+    const note = String(f.get('note') || '').trim();
+    if (reason === 'other' && !note) { toast('Say why the ride is cancelled', true); return; }
+    if (!confirm('Cancel this ride and email everyone in the club?')) return;
+    const id = f.get('id');
+    ui.modal = null;
+    return act(async () => {
+      const n = await store.cancelRide(id, reason, note);
+      toast(n ? `Ride cancelled. Email to ${n} ${n === 1 ? 'person' : 'people'} queued` : 'Ride cancelled');
+    });
   },
   meeting(f, form) {
     const row = { title: String(f.get('title') || '').trim(), meet_on: String(f.get('meet_on') || ''), meet_time: String(f.get('meet_time') || ''), place: String(f.get('place') || '').trim(), notes: String(f.get('notes') || '').trim() };
@@ -817,7 +886,15 @@ document.addEventListener('change', (ev) => {
   } else if (kind === 'import-number') {
     ui.import.numberFrom = el.value; render();
   } else if (kind === 'email-audience') {
-    saveMailDraft(); ui.mail.audience = el.value; if (el.value !== 'member') ui.mail.member = null; redraw();
+    saveMailDraft(); ui.mail.audience = el.value; redraw();
+  } else if (kind === 'email-add-person') {
+    if (!el.value) return;
+    saveMailDraft();
+    const opt = el.selectedOptions[0];
+    ui.mail.people = [...(ui.mail.people || []), { member_number: el.value, full_name: opt?.dataset.name || el.value }];
+    redraw().then(() => document.getElementById('ep')?.focus());
+  } else if (kind === 'cancel-reason') {
+    ui.modal = { ...ui.modal, reason: el.value }; redraw();
   } else if (kind === 'sum-pick') {
     if (el.checked) ui.summary.selected.add(el.dataset.id); else ui.summary.selected.delete(el.dataset.id);
     redraw();
@@ -854,20 +931,6 @@ document.addEventListener('input', (ev) => {
         box.innerHTML = V.directoryResults(list, q, done).toString();
       } catch (e) { fail(e); }
     }, 250);
-  } else if (kind === 'email-member-search') {
-    const q = ev.target.value;
-    clearTimeout(dirTimer);
-    const seq = ++dirSeq;
-    dirTimer = setTimeout(async () => {
-      const box = document.getElementById('email-results');
-      if (!box) return;
-      try {
-        const list = await store.searchEmailMembers(q);
-        if (seq !== dirSeq) return;
-        box.innerHTML = list.map((x) => `<li><button type="button" class="dir-item" data-action="email-pick" data-number="${escAttr(x.member_number)}" data-name="${escAttr(x.full_name)}"><span>${escAttr(x.full_name)}</span><span class="muted">${escAttr(x.member_number)}</span></button></li>`).join('')
-          || (q.trim().length >= 2 ? '<li class="muted small">No match</li>' : '');
-      } catch (e) { fail(e); }
-    }, 250);
   } else if (kind === 'reg-search') {
     applyRegFilter();
   } else if (kind === 'member-search') {
@@ -886,6 +949,8 @@ document.addEventListener('input', (ev) => {
 // Remember which months someone has opened or shut, so a redraw keeps them that way.
 document.addEventListener('toggle', (ev) => {
   const el = ev.target;
+  if (el.matches?.('details[data-panel="email"]')) { ui.mail ||= {}; ui.mail.open = el.open; return; }
+  if (el.matches?.('details.meet')) { if (el.open) ui.openMeeting = el.dataset.meeting; else if (ui.openMeeting === el.dataset.meeting) ui.openMeeting = null; return; }
   if (!el.matches?.('details.month-group')) return;
   const where = !session || location.hash === '#/public' ? 'public' : ui.tab;
   (ui.openMonths[where] ||= {})[el.dataset.month] = el.open;

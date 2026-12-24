@@ -152,7 +152,7 @@ export function publicRidesView({ rides, openMonths = {} }) {
           <div class="ride-main">
             <p class="ride-title">${r.title}</p>
             <span class="visually-hidden">${longDate(r.ride_date)}</span>
-            ${cancelled ? html`<span class="badge danger">Cancelled</span>` : ''}
+            ${cancelled ? html`<span class="badge danger">Cancelled${r.cancel_reason ? ` (${r.cancel_reason})` : ''}</span>` : ''}
             <dl class="where">
               <div><dt>Meet</dt><dd>${hhmm(r.meet_time)} · ${r.meet_place}${r.meet_detail ? html`<br><span class="muted">${r.meet_detail}</span>` : ''}</dd></div>
               <div><dt>Finish</dt><dd>${r.end_time ? `${hhmm(r.end_time)} · ` : ''}${r.end_place}${r.end_detail ? html`<br><span class="muted">${r.end_detail}</span>` : ''}</dd></div>
@@ -260,7 +260,7 @@ function rideCard(r, today) {
           <a class="ride-title" href="#/ride/${r.id}">${r.title}</a>
           <span class="visually-hidden">${longDate(r.ride_date)}</span>
           ${r.status === 'draft' ? html`<span class="badge">Draft</span>` : ''}
-          ${cancelled ? html`<span class="badge danger">Cancelled</span>` : ''}
+          ${cancelled ? html`<span class="badge danger">Cancelled${r.cancel_reason ? ` (${r.cancel_reason})` : ''}</span>` : ''}
           <dl class="where">
             <div><dt>Meet</dt><dd>${hhmm(r.meet_time)} · ${r.meet_place}</dd></div>
             <div><dt>Finish</dt><dd>${r.end_time ? `${hhmm(r.end_time)} · ` : ''}${r.end_place}</dd></div>
@@ -304,7 +304,7 @@ export function ridesView({ rides }, ui) {
 // Ride details
 // ---------------------------------------------------------------------------
 
-export function rideView({ me, ride, going, bikes }) {
+export function rideView({ me, ride, going, bikes, modal: m = null }) {
   const today = todayStr();
   const past = ride.ride_date < today;
   const cancelled = ride.status === 'cancelled';
@@ -319,7 +319,7 @@ export function rideView({ me, ride, going, bikes }) {
     ${ride.status === 'draft' ? html`<span class="badge">Draft, only you can see this</span>` : ''}
     ${ride.captain_name ? html`<p class="muted">Road captain: <strong>${ride.captain_name}</strong></p>` : ''}
     ${ride.distance_miles ? html`<p class="muted">Distance: about <strong>${num(ride.distance_miles)} miles</strong></p>` : ''}
-    ${cancelled ? html`<div class="notice danger" role="alert">This ride has been cancelled.</div>` : ''}
+    ${cancelled ? html`<div class="notice danger" role="alert">This ride has been cancelled${ride.cancel_reason ? html` due to <strong>${ride.cancel_reason}</strong>` : ''}.</div>` : ''}
     ${ride.register_closed && !cancelled ? html`<div class="notice" role="status">This ride has been finished, so replies are closed.</div>` : ''}
 
     <section class="card route" aria-label="Route">
@@ -381,12 +381,13 @@ export function rideView({ me, ride, going, bikes }) {
           <a class="btn outline" href="#/checkin/${ride.id}">${icon.checkin} Open check-in</a>
           ${isManager(me.role) ? html`
             <a class="btn outline" href="#/summary/${ride.id}">Ride summary</a>
-            <a class="btn outline" href="#/edit/${ride.id}">Edit ride</a>
-            ${cancelled
-              ? html`<button class="btn outline" type="button" data-action="reinstate-ride" data-id="${ride.id}">Reinstate ride</button>`
-              : html`<button class="btn outline danger" type="button" data-action="cancel-ride" data-id="${ride.id}">Cancel ride</button>`}` : ''}
+            <a class="btn outline" href="#/edit/${ride.id}">Edit ride</a>` : ''}
+          ${cancelled
+            ? (isManager(me.role) ? html`<button class="btn outline" type="button" data-action="reinstate-ride" data-id="${ride.id}">Reinstate ride</button>` : '')
+            : !ride.register_closed && !past ? html`<button class="btn outline danger" type="button" data-action="cancel-open" data-id="${ride.id}">Cancel ride</button>` : ''}
         </div>
       </section>` : ''}
+    ${m?.type === 'cancel' ? cancelModal(ride, m) : ''}
 
 `;
 }
@@ -548,6 +549,22 @@ function odoModal(m) {
     </form>`);
 }
 
+function cancelModal(ride, m) {
+  const reason = (key, label) => html`<label class="radio"><input type="radio" name="reason" value="${key}" ${attr((m.reason || 'weather') === key, 'checked')} data-change="cancel-reason"> ${label}</label>`;
+  return modal('Cancel this ride', html`
+    <form class="stack" data-form="cancel">
+      <input type="hidden" name="id" value="${ride.id}">
+      <p class="muted">${ride.title}, ${longDate(ride.ride_date)}</p>
+      <fieldset class="field"><legend>Why?</legend>
+        ${reason('weather', 'Adverse weather')}${reason('illness', 'Illness')}${reason('unforeseen', 'Unforeseen circumstances')}${reason('other', 'Another reason')}
+      </fieldset>
+      <div class="field"><label for="cn">${(m.reason || 'weather') === 'other' ? 'The reason' : 'Anything to add?'} <span class="muted">${(m.reason || 'weather') === 'other' ? '' : '(optional)'}</span></label>
+        <textarea id="cn" name="note" rows="3" maxlength="500" ${attr(m.reason === 'other', 'required')} placeholder="${m.reason === 'other' ? 'e.g. the venue has closed' : 'e.g. the next ride is on Sunday'}"></textarea></div>
+      <p class="muted small">The ride is marked cancelled for everyone, and an email goes to every club member: "Due to adverse weather, this ride has been cancelled."</p>
+      <div class="row-actions"><button class="btn primary danger" type="submit">Cancel ride and email everyone</button><button class="btn ghost" type="button" data-action="modal-close">Keep the ride</button></div>
+    </form>`);
+}
+
 function incidentModal() {
   return modal('Report an incident', html`
     <form class="stack" data-form="incident">
@@ -625,8 +642,78 @@ export function directoryResults(list, q, done) {
 // Garage (profile, bikes, odometer)
 // ---------------------------------------------------------------------------
 
+/** Who is coming to a committee meeting: my answer, then everyone's. */
+function meetingReplies(m, me, committee, replies) {
+  const mine = replies.find((r) => r.meeting_id === m.id && r.member_id === me.id);
+  const forMeeting = replies.filter((r) => r.meeting_id === m.id);
+  const byId = new Map(forMeeting.map((r) => [r.member_id, r]));
+  const yes = committee.filter((c) => byId.get(c.id)?.attending === true);
+  const no = committee.filter((c) => byId.get(c.id)?.attending === false);
+  const none = committee.filter((c) => !byId.has(c.id));
+  const names = (list) => (list.length ? list.map((c) => c.full_name).join(', ') : 'Nobody');
+  const past = m.meet_on < todayStr();
+  return html`
+    ${past || !(me.committee || isManager(me.role)) ? '' : html`
+    <div class="rsvp big" role="group" aria-label="Are you attending?">
+      <button class="btn small ${mine?.attending === true ? 'primary' : 'outline'}" type="button" data-action="meeting-reply" data-id="${m.id}" data-attending="1" aria-pressed="${(mine?.attending === true) ? 'true' : 'false'}">${mine?.attending === true ? html`${icon.tick} Attending` : 'Attending'}</button>
+      <button class="btn small ${mine?.attending === false ? 'no-on' : 'outline'}" type="button" data-action="meeting-reply" data-id="${m.id}" data-attending="0" aria-pressed="${(mine?.attending === false) ? 'true' : 'false'}">Not attending</button>
+    </div>`}
+    <dl class="replies">
+      <div><dt>Attending (${yes.length})</dt><dd>${names(yes)}</dd></div>
+      <div><dt>Not attending (${no.length})</dt><dd>${names(no)}</dd></div>
+      <div><dt>Not replied (${none.length})</dt><dd>${names(none)}</dd></div>
+    </dl>`;
+}
+
+/** Write an email. Committee and club manager: any group. Head road captain: road captains or chosen people. Folds open and shut. */
+export function emailPanel({ me, mail = {}, counts = null, sent = [], mailReady = false, members = [], open = false }) {
+  const full = me.committee || isManager(me.role);
+  const groups = full ? ['everyone', 'captains', 'committee', 'individuals'] : ['captains', 'individuals'];
+  const label = { everyone: 'Everyone', captains: 'Road captains', committee: 'Committee', individuals: 'Individuals' };
+  const audience = groups.includes(mail.audience) ? mail.audience : groups[0];
+  const chosen = mail.people || [];
+  const chosenSet = new Set(chosen.map((p) => p.member_number));
+  const status = { queued: 'Waiting', sending: 'Sending', sent: 'Sent', failed: 'Failed', cancelled: 'Cancelled' };
+  return html`
+    <details class="card email-panel" ${attr(open || mail.open, 'open')} data-panel="email">
+      <summary class="h2 month"><span>Emails</span>${sent.length ? html`<span class="month-count">${plural(sent.length, 'sent', 'sent')}</span>` : ''}</summary>
+      ${mailReady ? '' : html`<div class="notice" role="status">The club's email sender isn't set up yet, so emails wait in the queue and go out once it is.</div>`}
+      <form class="stack" data-form="email">
+        <div class="field"><label for="ea">Send to</label>
+          <select id="ea" name="audience" data-change="email-audience">
+            ${groups.map((g) => html`<option value="${g}" ${attr(audience === g, 'selected')}>${label[g]}${counts && g !== 'individuals' ? ` (${counts[g] ?? 0})` : ''}</option>`)}
+          </select></div>
+        ${audience === 'individuals' ? html`
+          <div class="field"><label for="ep">Add people</label>
+            <select id="ep" data-change="email-add-person">
+              <option value="">${members.length ? 'Choose a member…' : 'No members on the list yet'}</option>
+              ${members.filter((x) => !chosenSet.has(x.member_number)).map((x) => html`<option value="${x.member_number}" data-name="${x.full_name}">${x.full_name} (${x.member_number})</option>`)}
+            </select></div>
+          ${chosen.length ? html`<ul class="pills chosen" aria-label="Sending to">${chosen.map((p) => html`<li><button class="pill on" type="button" data-action="email-remove-person" data-number="${p.member_number}" aria-label="Remove ${p.full_name}">${p.full_name} ✕</button></li>`)}</ul>`
+            : html`<p class="muted small">Nobody chosen yet.</p>`}` : ''}
+        <div class="field"><label for="esu">Subject</label><input id="esu" name="subject" required maxlength="150" value="${mail.subject || ''}"></div>
+        <div class="field"><label for="ebo">Message</label><textarea id="ebo" name="body" rows="7" maxlength="10000" required>${mail.body || ''}</textarea></div>
+        <div class="row-actions"><button class="btn primary" type="submit">Send</button></div>
+      </form>
+      ${sent.length ? html`
+        <h3 class="label">Sent and queued</h3>
+        <ul class="stack">${sent.map((e) => html`<li class="card email-row">
+          <div><p class="ride-title">${e.subject}</p>
+            <p class="muted small">${longDate(String(e.created_at).slice(0, 10))} · to ${e.audience_label} · ${plural(e.recipient_count, 'person', 'people')}${e.created_by_name ? ` · by ${e.created_by_name}` : ''}</p></div>
+          <span class="badge ${e.status === 'sent' ? 'ok' : e.status === 'failed' ? 'danger' : ''}">${status[e.status] || e.status}</span>
+        </li>`)}</ul>` : ''}
+    </details>`;
+}
+
+export function emailsView(args) {
+  return html`
+    <a class="back" href="#/manage">${icon.back} Manage</a>
+    <h1 class="title">Emails</h1>
+    ${emailPanel({ ...args, open: true })}`;
+}
+
 /** Committee meetings: upcoming first, past ones folded away. Committee and club manager only. */
-export function committeeView({ items, editing = null, adding = false, showAll = false, mail = {}, counts = null, sent = [], mailReady = false }) {
+export function committeeView({ me, items, editing = null, adding = false, showAll = false, mail = {}, counts = null, sent = [], mailReady = false, members = [], committee = [], replies = [], openMeeting = null }) {
   const today = todayStr();
   const upcoming = items.filter((m) => m.meet_on >= today);
   const past = items.filter((m) => m.meet_on < today).reverse();
@@ -644,7 +731,7 @@ export function committeeView({ items, editing = null, adding = false, showAll =
         <button class="btn ghost" type="button" data-action="meeting-cancel">Cancel</button></div>
     </form>`;
   const item = (m) => (editing === m.id ? form(m) : html`
-    <details class="card meet">
+    <details class="card meet" data-meeting="${m.id}" ${attr(openMeeting === m.id, 'open')}>
       <summary>
         <span class="datebox" aria-hidden="true"><span class="mon">${dateParts(m.meet_on).mon}</span><span class="day">${dateParts(m.meet_on).day}</span><span class="dow">${dateParts(m.meet_on).dow}</span></span>
         <span class="ride-title">${m.title}</span>
@@ -654,6 +741,7 @@ export function committeeView({ items, editing = null, adding = false, showAll =
         <p>${longDate(m.meet_on)}${m.meet_time ? ` · ${hhmm(m.meet_time)}` : ''}</p>
         <p>${m.place} · <a class="link" href="${mapsLink(m.place)}" target="_blank" rel="noopener">Map</a></p>
         ${m.notes ? html`<p class="muted news-body">${m.notes}</p>` : ''}
+        ${meetingReplies(m, me, committee, replies)}
         <div class="pills">
           <button class="pill" type="button" data-action="meeting-ics" data-id="${m.id}">Add to my calendar</button>
           <button class="pill" type="button" data-action="meeting-edit" data-id="${m.id}">Edit</button>
@@ -662,8 +750,7 @@ export function committeeView({ items, editing = null, adding = false, showAll =
       </div>
     </details>`);
   const shown = showAll ? upcoming : upcoming.slice(0, 2);
-  const aud = (key, label) => html`<option value="${key}" ${attr(mail.audience === key, 'selected')}>${label}${counts && key !== 'member' ? ` (${counts[key] ?? 0})` : ''}</option>`;
-  return html`
+    return html`
     <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">Committee only</p>
     <h1 class="title">Committee calendar</h1>
@@ -673,31 +760,7 @@ export function committeeView({ items, editing = null, adding = false, showAll =
     ${upcoming.length > 2 ? html`<button class="btn ghost small" type="button" data-action="meetings-all">${showAll ? 'Show the next 2 only' : `Show all ${upcoming.length} coming up`}</button>` : ''}
     ${past.length ? html`<details class="month-group"><summary class="h2 month"><span>Past meetings</span><span class="month-count">${past.length}</span></summary><div class="stack">${past.map(item)}</div></details>` : ''}
 
-    <h2 class="h2">Emails</h2>
-    ${mailReady ? '' : html`<div class="notice" role="status">The club's email sender isn't set up yet, so emails wait in the queue below and go out once it is.</div>`}
-    <form class="card stack" data-form="email">
-      <div class="field"><label for="ea">Send to</label>
-        <select id="ea" name="audience" data-change="email-audience">
-          ${aud('everyone', 'Everyone')}${aud('captains', 'Road captains')}${aud('committee', 'Committee')}${aud('member', 'One member')}
-        </select></div>
-      ${mail.audience === 'member' ? html`
-        <div class="field"><label for="es">Member</label>
-          ${mail.member ? html`<div class="split"><p><strong>${mail.member.full_name}</strong> <span class="muted">${mail.member.member_number}</span></p><button class="btn ghost small" type="button" data-action="email-unpick">Change</button></div>
-            <input type="hidden" name="member" value="${mail.member.member_number}">`
-          : html`<input id="es" type="search" placeholder="Start typing a name or number" autocomplete="off" data-input="email-member-search">
-            <ul class="dir-results" id="email-results" role="listbox" aria-label="Matching members"></ul>`}
-        </div>` : ''}
-      <div class="field"><label for="esu">Subject</label><input id="esu" name="subject" required maxlength="150" value="${mail.subject || ''}"></div>
-      <div class="field"><label for="ebo">Message</label><textarea id="ebo" name="body" rows="7" maxlength="10000" required>${mail.body || ''}</textarea></div>
-      <div class="row-actions"><button class="btn primary" type="submit">Send</button></div>
-    </form>
-    ${sent.length ? html`
-      <h3 class="label">Sent and queued</h3>
-      <ul class="stack">${sent.map((e) => html`<li class="card email-row">
-        <div><p class="ride-title">${e.subject}</p>
-          <p class="muted small">${longDate(String(e.created_at).slice(0, 10))} · to ${e.audience_label} · ${plural(e.recipient_count, 'person', 'people')}${e.created_by_name ? ` · by ${e.created_by_name}` : ''}</p></div>
-        <span class="badge ${e.status === 'sent' ? 'ok' : e.status === 'failed' ? 'danger' : ''}">${({ queued: 'Waiting', sending: 'Sending', sent: 'Sent', failed: 'Failed', cancelled: 'Cancelled' })[e.status] || e.status}</span>
-      </li>`)}</ul>` : ''}
+    ${emailPanel({ me, mail, counts, sent, mailReady, members })}
     <p class="muted small">Only committee members and the club manager can see this. Email reminders can be added once the club's email sender is set up.</p>`;
 }
 
@@ -710,11 +773,13 @@ export function manageView({ me, pending = 0, newToReview = 0 }) {
     <h1 class="title">Manage</h1>
     ${isReviewer(me.role) ? html`
       <h2 class="h2">Rides</h2>
-      ${card('#/summary', 'Ride summaries', 'Finished rides: attendance, guests, miles, incidents. Download to Excel', newToReview ? html`<span class="badge accent">${newToReview} new</span>` : '')}
+      ${card('#/summary', 'Ride summaries', 'Finished rides: attendance, guests, miles, incidents', newToReview ? html`<span class="badge accent">${newToReview} new</span>` : '')}
+      ${card('#/emails', 'Emails', me.committee || mgr ? 'Email everyone, a group or chosen members' : 'Email road captains or chosen members')}
       ${mgr ? card('#/new', 'Post a ride', 'Add a single ride to the calendar') : ''}
       ${mgr ? card('#/import-rides', 'Import rides', 'The whole calendar from Excel, CSV or a calendar file') : ''}` : ''}
     ${mgr ? html`<h2 class="h2">Club</h2>${card('#/news', 'News', 'Post club news for everyone to see')}` : ''}
-    ${me.committee || mgr ? html`<h2 class="h2">Committee</h2>${card('#/committee', 'Committee calendar', 'Committee meetings: when and where')}` : ''}
+    ${me.committee || mgr ? html`<h2 class="h2">Committee</h2>${card('#/committee', 'Committee calendar', 'Committee meetings: when, where and who is coming')}
+      ${!isReviewer(me.role) ? card('#/emails', 'Emails', 'Email everyone, a group or chosen members') : ''}` : ''}
     ${mgr || canSetLevels(me) ? html`<h2 class="h2">Members</h2>` : ''}
     ${canSetLevels(me) ? card('#/members', 'Members and levels', mgr ? 'Approve people, set Road captain, Head road captain and Committee' : 'Choose who is a Road captain', pending ? html`<span class="badge accent">${pending} waiting</span>` : '') : ''}
     ${mgr ? html`

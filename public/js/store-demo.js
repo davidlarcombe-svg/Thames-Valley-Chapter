@@ -171,7 +171,7 @@ function seed() {
   return { v: 4, seededOn: t, members, bikes, rides, signups, checkins, directory, readings, incidents, news, meetings };
 }
 
-const AUDIENCE_LABEL = { everyone: 'everyone', captains: 'road captains', committee: 'the committee', member: 'one member' };
+const AUDIENCE_LABEL = { everyone: 'everyone', captains: 'road captains', committee: 'the committee', individuals: 'chosen members', member: 'one member' };
 export function createDemoStore() {
   let db;
   const listeners = new Set();
@@ -192,6 +192,7 @@ export function createDemoStore() {
   const nameOf = (id) => member(id)?.full_name || '';
   const isMgr = () => me().role === 'manager';
   const isRev = () => me().role === 'manager' || me().role === 'head_captain';
+  const canEmail = () => isRev() || !!me().committee;
   const staffNow = () => ['captain', 'head_captain', 'manager'].includes(me().role);
   const goingOf = (rideId) => db.signups.filter((s) => s.ride_id === rideId && s.status !== 'not_going');
 
@@ -385,7 +386,7 @@ export function createDemoStore() {
     /** What a visitor who has not signed in sees: upcoming rides only. */
     // ------------------------------------------------------------ committee emails (queued until the email sender is set up)
     async emailCounts() {
-      if (!(isMgr() || me().committee)) throw new Error("You don't have permission to do that.");
+      if (!canEmail()) throw new Error("You don't have permission to do that.");
       return {
         everyone: db.directory.length,
         captains: db.members.filter((m) => m.approved && (m.role === 'captain' || m.role === 'head_captain')).length,
@@ -399,13 +400,45 @@ export function createDemoStore() {
         .sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB')).slice(0, 12)
         .map((x) => ({ member_number: x.member_number, full_name: x.full_name }));
     },
-    async queueEmail({ audience, member, subject, body }) {
+    async emailMemberList() {
+      if (!canEmail()) throw new Error("You don't have permission to do that.");
+      return db.directory.slice().sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB')).map((x) => ({ member_number: x.member_number, full_name: x.full_name }));
+    },
+    async queueEmail({ audience, members = [], subject, body }) {
       const counts = await this.emailCounts();
-      const n = audience === 'member' ? 1 : counts[audience] || 0;
+      if (!(isMgr() || me().committee) && !['captains', 'individuals'].includes(audience)) throw new Error('You can email road captains or chosen members');
+      const n = audience === 'individuals' ? members.length : counts[audience] || 0;
+      if (!n) throw new Error('Nobody to send to');
       db.emails ||= [];
-      db.emails.unshift({ id: `em-${Date.now()}`, audience, member_number: member || null, subject, body, recipient_count: n, status: 'queued', created_at: new Date().toISOString(), created_by: ME });
+      db.emails.unshift({ id: `em-${Date.now()}`, audience, member_numbers: audience === 'individuals' ? members : null, subject, body, recipient_count: n, status: 'queued', created_at: new Date().toISOString(), created_by: ME });
       save();
       return n;
+    },
+    async cancelRide(rideId, reason, note) {
+      if (!staffNow()) throw new Error('Only road captains and the club manager can cancel a ride');
+      const r = db.rides.find((x) => x.id === rideId);
+      if (r.status === 'cancelled') throw new Error('That ride is already cancelled');
+      const why = { weather: 'adverse weather', illness: 'illness', unforeseen: 'unforeseen circumstances' }[reason] || String(note || '').trim();
+      if (!why) throw new Error('Choose a reason');
+      r.status = 'cancelled'; r.cancel_reason = why;
+      const n = db.directory.length;
+      db.emails ||= [];
+      db.emails.unshift({ id: `em-${Date.now()}`, audience: 'everyone', subject: `Ride cancelled: ${r.title}`, body: `Due to ${why}, the ride "${r.title}" has been cancelled.`, recipient_count: n, status: 'queued', created_at: new Date().toISOString(), created_by: ME, ride_id: r.id });
+      save();
+      return n;
+    },
+    async listCommittee() {
+      return db.members.filter((m) => m.approved && m.committee).sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB')).map((m) => ({ id: m.id, full_name: m.full_name }));
+    },
+    async listMeetingReplies() {
+      if (!(isMgr() || me().committee)) return [];
+      return db.meetingReplies || [];
+    },
+    async setMeetingReply(meetingId, attending) {
+      if (!(isMgr() || me().committee)) throw new Error("You don't have permission to do that.");
+      db.meetingReplies = (db.meetingReplies || []).filter((r) => !(r.meeting_id === meetingId && r.member_id === ME));
+      if (attending !== null) db.meetingReplies.push({ meeting_id: meetingId, member_id: ME, attending });
+      save();
     },
     async listEmails() {
       return (db.emails || []).map((e) => ({ ...e, audience_label: AUDIENCE_LABEL[e.audience], created_by_name: nameOf(e.created_by) }));

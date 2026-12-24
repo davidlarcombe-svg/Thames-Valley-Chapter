@@ -45,7 +45,7 @@ async function inChunks(ids, make) {
   return out;
 }
 
-const AUDIENCE_LABEL = { everyone: 'everyone', captains: 'road captains', committee: 'the committee', member: 'one member' };
+const AUDIENCE_LABEL = { everyone: 'everyone', captains: 'road captains', committee: 'the committee', individuals: 'chosen members', member: 'one member' };
 export function createSupabaseStore(sb) {
   let session = null;
   const listeners = new Set();
@@ -131,9 +131,19 @@ export function createSupabaseStore(sb) {
     async listPublicRides() { return ok(await sb.rpc('public_rides')); },
     async listNews() { return ok(await sb.rpc('public_news')); },
     async emailCounts() { return (ok(await sb.rpc('email_audience_counts')) || [])[0] || { everyone: 0, captains: 0, committee: 0 }; },
-    async searchEmailMembers(q) { return String(q || '').trim().length < 2 ? [] : ok(await sb.rpc('email_member_search', { p_q: q })); },
-    async queueEmail({ audience, member, subject, body }) {
-      return ok(await sb.rpc('queue_email', { p_audience: audience, p_member: member || null, p_subject: subject, p_body: body }));
+    async emailMemberList() { return ok(await sb.rpc('email_member_list')); },
+    async queueEmail({ audience, members = [], subject, body }) {
+      return ok(await sb.rpc('queue_email', { p_audience: audience, p_members: audience === 'individuals' ? members : null, p_subject: subject, p_body: body }));
+    },
+    async cancelRide(rideId, reason, note) { return ok(await sb.rpc('cancel_ride', { p_ride: rideId, p_reason: reason, p_note: note || null })); },
+    async listCommittee() {
+      return ok(await sb.from('profiles').select('id, full_name').eq('committee', true).eq('approved', true).order('full_name'));
+    },
+    async listMeetingReplies() { return ok(await sb.from('committee_meeting_replies').select('meeting_id, member_id, attending')); },
+    async setMeetingReply(meetingId, attending) {
+      const uid = (await sb.auth.getUser()).data.user?.id;
+      if (attending === null) ok(await sb.from('committee_meeting_replies').delete().eq('meeting_id', meetingId).eq('member_id', uid));
+      else ok(await sb.from('committee_meeting_replies').upsert({ meeting_id: meetingId, member_id: uid, attending, replied_at: new Date().toISOString() }, { onConflict: 'meeting_id,member_id' }));
     },
     async listEmails() {
       const rows = ok(await sb.from('email_outbox').select('id, audience, member_number, subject, recipient_count, status, created_at, created_by').order('created_at', { ascending: false }).limit(50));
