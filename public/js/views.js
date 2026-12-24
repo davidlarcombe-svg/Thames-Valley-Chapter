@@ -369,19 +369,20 @@ export function rideView({ me, ride, going, bikes, modal: m = null }) {
         : html`<p class="empty">Nobody yet. Be the first.</p>`}
     </section>` : ''}
 
-    ${isStaff(me.role) ? html`
+    ${(() => {
+      const tools = [
+        isManager(me.role) ? html`<a class="btn outline" href="#/summary/${ride.id}">Ride summary</a>` : '',
+        isManager(me.role) ? html`<a class="btn outline" href="#/edit/${ride.id}">Edit ride</a>` : '',
+        cancelled
+          ? (isManager(me.role) ? html`<button class="btn outline" type="button" data-action="reinstate-ride" data-id="${ride.id}">Reinstate ride</button>` : '')
+          : !ride.register_closed && !past ? html`<button class="btn outline danger" type="button" data-action="cancel-open" data-id="${ride.id}">Cancel ride</button>` : '',
+      ].filter(Boolean);
+      return isStaff(me.role) && tools.length ? html`
       <section class="card staff">
         <h2 class="label accent">${isManager(me.role) ? 'Manager and road captain tools' : 'Road captain tools'}</h2>
-        <div class="row-actions">
-          <a class="btn outline" href="#/checkin/${ride.id}">${icon.checkin} Open check-in</a>
-          ${isManager(me.role) ? html`
-            <a class="btn outline" href="#/summary/${ride.id}">Ride summary</a>
-            <a class="btn outline" href="#/edit/${ride.id}">Edit ride</a>` : ''}
-          ${cancelled
-            ? (isManager(me.role) ? html`<button class="btn outline" type="button" data-action="reinstate-ride" data-id="${ride.id}">Reinstate ride</button>` : '')
-            : !ride.register_closed && !past ? html`<button class="btn outline danger" type="button" data-action="cancel-open" data-id="${ride.id}">Cancel ride</button>` : ''}
-        </div>
-      </section>` : ''}
+        <div class="row-actions">${tools}</div>
+      </section>` : '';
+    })()}
     ${m?.type === 'cancel' ? cancelModal(ride, m) : ''}
 
 `;
@@ -774,8 +775,8 @@ export function manageView({ me, pending = 0, newToReview = 0, open = {} }) {
     <h1 class="title">Manage</h1>
     ${rev ? section('rides', 'Rides', html`
       ${card('#/summary', 'Ride summaries', '', badge(newToReview, 'new'))}
-      ${mgr ? card('#/new', 'Post a ride', 'Add one ride') : ''}
-      ${mgr ? card('#/import-rides', 'Import rides', 'Excel, CSV or calendar') : ''}`, badge(newToReview, 'new')) : ''}
+      ${mgr ? card('#/new', 'Post a new ride') : ''}
+      ${mgr ? card('#/import-rides', 'Import rides') : ''}`, badge(newToReview, 'new')) : ''}
     ${section('club', 'Emails and news', html`
       ${card('#/emails', 'Emails', 'Email members')}
       ${com ? card('#/manage-news', 'News', 'Post club news') : ''}`)}
@@ -953,7 +954,7 @@ export function rideFormView({ ride, members }) {
   return html`
     <a class="back" href="${isNew ? '#/rides' : `#/ride/${r.id}`}">${icon.back} ${isNew ? 'Rides' : 'Back to ride'}</a>
     <p class="eyebrow">Club manager</p>
-    <h1 class="title">${isNew ? 'Post a ride' : 'Edit ride'}</h1>
+    <h1 class="title">${isNew ? 'Post a new ride' : 'Edit ride'}</h1>
     ${isNew ? html`<p class="muted">Planning the whole year? <a href="#/import-rides">Import the calendar from a spreadsheet</a> instead.</p>` : ''}
     <form class="stack" data-form="ride" data-id="${r.id || ''}">
       <div class="field"><label for="t">Ride name</label><input id="t" name="title" value="${r.title || ''}" maxlength="120" required placeholder="e.g. Breakfast run: Ace Cafe"></div>
