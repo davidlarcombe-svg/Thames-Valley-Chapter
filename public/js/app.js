@@ -6,6 +6,7 @@ import {
 import { parseCsv, buildMembers, buildRides, RIDES_TEMPLATE, toCsv } from './csv.js';
 import { buildXlsx } from './xlsx.js';
 import { shrinkPhoto } from './image.js';
+import { fileToCsvText } from './read-files.js';
 import { html } from './ui.js';
 import * as V from './views.js';
 
@@ -92,20 +93,28 @@ async function getPage(r) {
       if (r.name === 'edit' && !data) return { active: 'rides', content: V.messageView('Ride not found', 'It may have been removed.') };
       return { active: 'new', content: V.rideFormView({ ride: data?.ride, members }) };
     }
+    case 'manage': {
+      if (!isReviewer(me.role) && !canSetLevels(me)) return notAvailable('This is for the club manager, head road captain and committee.');
+      const [members, recent] = await Promise.all([
+        isManager(me.role) ? store.listMembers() : [],
+        isReviewer(me.role) ? store.rideSummaries(addDays(todayStr(), -365), todayStr()) : [],
+      ]);
+      return { active: 'manage', content: V.manageView({ me, pending: members.filter((m) => !m.approved).length, newToReview: recent.filter(isNewToReview).length }) };
+    }
     case 'summary': {
       if (!isReviewer(me.role)) return notAvailable('Only the head road captain and the club manager can see ride summaries.');
       if (r.arg) {
         const reg = await store.getRegister(r.arg);
-        if (!reg) return { active: 'garage', content: V.messageView('Ride not found', 'That ride is no longer available.', false) };
+        if (!reg) return { active: 'manage', content: V.messageView('Ride not found', 'That ride is no longer available.', false) };
         const day = reg.ride.ride_date;
         const summary = (await store.rideSummaries(day, day)).find((x) => x.ride_id === r.arg);
-        return { active: 'garage', content: V.rideSummaryView({ reg, summary }) };
+        return { active: 'manage', content: V.rideSummaryView({ reg, summary }) };
       }
       const rows = await store.rideSummaries(ui.summary.from, ui.summary.to);
       ui.summary.rows = rows;
       const ids = new Set(rows.map((x) => x.ride_id));
       ui.summary.selected = new Set([...ui.summary.selected].filter((id) => ids.has(id)));
-      return { active: 'garage', content: V.summaryView({ me, rows, from: ui.summary.from, to: ui.summary.to, selected: ui.summary.selected, filter: ui.summary.filter, incidentCount: rows.reduce((n, x) => n + Number(x.incidents || 0), 0) }) };
+      return { active: 'manage', content: V.summaryView({ me, rows, from: ui.summary.from, to: ui.summary.to, selected: ui.summary.selected, filter: ui.summary.filter, incidentCount: rows.reduce((n, x) => n + Number(x.incidents || 0), 0) }) };
     }
     case 'odometer': {
       if (!manager) return notAvailable('Only the club manager can see the odometer round.');
@@ -114,28 +123,28 @@ async function getPage(r) {
       ui.odo.round = round.from;
       const report = await store.odometerReport(round.from, round.to);
       ui.odo.last = { report, round };
-      return { active: 'garage', content: V.odometerView({ report, round, rounds, filter: ui.odo.filter }) };
+      return { active: 'manage', content: V.odometerView({ report, round, rounds, filter: ui.odo.filter }) };
     }
     case 'reports': {
       if (!manager) return notAvailable('Only the club manager can see reports.');
       const rows = await store.listAttendance(ui.report.from, ui.report.to);
-      return { active: 'garage', content: V.reportsView({ rows, from: ui.report.from, to: ui.report.to }) };
+      return { active: 'manage', content: V.reportsView({ rows, from: ui.report.from, to: ui.report.to }) };
     }
     case 'import': {
       if (!manager) return notAvailable('Only the club manager can import members.');
       const parsed = ui.import.text.trim() ? buildMembers(parseCsv(ui.import.text), { numberFrom: ui.import.numberFrom }) : null;
       ui.import.parsed = parsed;
-      return { active: 'garage', content: V.importView({ parsed: parsed ? { ...parsed, numberFrom: ui.import.numberFrom } : { numberFrom: ui.import.numberFrom }, text: ui.import.text, result: ui.import.result }) };
+      return { active: 'manage', content: V.importView({ parsed: parsed ? { ...parsed, numberFrom: ui.import.numberFrom } : { numberFrom: ui.import.numberFrom }, text: ui.import.text, result: ui.import.result }) };
     }
     case 'import-rides': {
       if (!manager) return notAvailable('Only the club manager can import rides.');
       const parsed = ui.rides.text.trim() ? buildRides(parseCsv(ui.rides.text)) : null;
       ui.rides.parsed = parsed;
-      return { active: 'garage', content: V.importRidesView({ parsed, text: ui.rides.text, result: ui.rides.result, template: 'Ride,Date,Meeting place,Meeting time,Finish place,Miles' }) };
+      return { active: 'manage', content: V.importRidesView({ parsed, text: ui.rides.text, result: ui.rides.result, template: 'Ride,Date,Meeting place,Meeting time,Finish place,Miles', note: ui.rides.note }) };
     }
     case 'members': {
       if (!canSetLevels(me)) return notAvailable('Only the club manager and committee can manage members.');
-      return { active: 'garage', content: V.membersView({ me, members: await store.listMembers() }) };
+      return { active: 'manage', content: V.membersView({ me, members: await store.listMembers() }) };
     }
     default:
       return { active: 'rides', content: V.messageView('Page not found', 'That page does not exist.') };
@@ -689,14 +698,14 @@ document.addEventListener('change', (ev) => {
     const file = el.files?.[0];
     if (!file) return;
     if (file.size > 3_000_000) { toast('That file is too big', true); return; }
-    file.text().then((t) => {
-      if (kind === 'import-file') { ui.import.text = t; ui.import.result = null; } else { ui.rides.text = t; ui.rides.result = null; }
+    fileToCsvText(file).then(({ text, note }) => {
+      if (kind === 'import-file') { ui.import.text = text; ui.import.result = null; } else { ui.rides.text = text; ui.rides.result = null; ui.rides.note = note; }
       return render();
     }).catch(fail);
   } else if (kind === 'import-text') {
     ui.import.text = el.value; ui.import.result = null; render();
   } else if (kind === 'rides-text') {
-    ui.rides.text = el.value; ui.rides.result = null; render();
+    ui.rides.text = el.value; ui.rides.result = null; ui.rides.note = ''; render();
   } else if (kind === 'import-number') {
     ui.import.numberFrom = el.value; render();
   } else if (kind === 'sum-pick') {

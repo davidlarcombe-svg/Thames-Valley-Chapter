@@ -33,6 +33,7 @@ export function page({ me, active, mode, pending = 0, viewAs = null }, content, 
     isStaff(me.role) && ['checkin', '#/checkin', 'Check-in', icon.checkin],
     isManager(me.role) && ['new', '#/new', 'New ride', icon.plus],
     ['garage', '#/garage', RIDER_FEATURES ? 'Garage' : 'Account', icon.garage],
+    (isReviewer(me.role) || canSetLevels(me)) && ['manage', '#/manage', 'Manage', icon.manage],
   ].filter(Boolean);
   return html`
     ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${DEMO_FORCED ? html` · <a href="?demo=0#/">leave the demo</a>` : RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
@@ -58,7 +59,7 @@ export function page({ me, active, mode, pending = 0, viewAs = null }, content, 
       ${items.map(([key, href, label, ic]) => html`
         <a class="tab" href="${href}" ${attr(active === key, 'aria-current="page"')}>
           ${ic}<span>${label}</span>
-          ${key === 'garage' && pending > 0 ? html`<span class="dot" aria-label="${pending} awaiting approval">${pending}</span>` : ''}
+          ${key === 'manage' && pending > 0 ? html`<span class="dot" aria-label="${pending} awaiting approval">${pending}</span>` : ''}
         </a>`)}
     </nav>
     ${modal}`;
@@ -576,6 +577,26 @@ export function directoryResults(list, q, done) {
 // Garage (profile, bikes, odometer)
 // ---------------------------------------------------------------------------
 
+/** The Manage tab: the club manager's, head road captain's and committee's screens in one place. */
+export function manageView({ me, pending = 0, newToReview = 0 }) {
+  const card = (href, title, text, badge = '') => html`<a class="card link-card" href="${href}"><div><p class="ride-title">${title}</p><p class="muted">${text}</p></div>${badge}</a>`;
+  const mgr = isManager(me.role);
+  return html`
+    <p class="eyebrow">${mgr ? 'Club manager' : isReviewer(me.role) ? 'Head road captain' : 'Committee'}</p>
+    <h1 class="title">Manage</h1>
+    ${isReviewer(me.role) ? html`
+      <h2 class="h2">Rides</h2>
+      ${card('#/summary', 'Ride summaries', 'Finished rides: attendance, guests, miles, incidents. Download to Excel', newToReview ? html`<span class="badge accent">${newToReview} new</span>` : '')}
+      ${mgr ? card('#/new', 'Post a ride', 'Add a single ride to the calendar') : ''}
+      ${mgr ? card('#/import-rides', 'Import rides', 'The whole calendar from Excel, CSV or a calendar file') : ''}` : ''}
+    ${mgr || canSetLevels(me) ? html`<h2 class="h2">Members</h2>` : ''}
+    ${canSetLevels(me) ? card('#/members', 'Members and levels', mgr ? 'Approve people, set Road captain, Head road captain and Committee' : 'Choose who is a Road captain', pending ? html`<span class="badge accent">${pending} waiting</span>` : '') : ''}
+    ${mgr ? html`
+      ${card('#/import', 'Import members', 'Upload the Membermojo list (CSV or Excel)')}
+      ${card('#/odometer', 'Odometer round', "Every bike's latest reading, and who is still to send theirs")}
+      ${card('#/reports', 'Attendance report', 'Rides and miles per person, CSV download')}` : ''}`;
+}
+
 export function garageView({ me, bikes, stats, signedUp, pending, mode, newToReview = 0 }, ui) {
   const round = roundOf(todayStr());
   const dueBikes = bikes.filter((b) => !b.last_reading || b.last_reading.read_on < round.from);
@@ -652,20 +673,6 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
       <p class="muted small">On a ride, the road captain can see your mobile number and emergency contact, but only if you are checked in to that ride. Please keep them up to date.</p>
       <button class="btn primary" type="submit">Save details</button>
     </form>` : ''}
-
-    ${isReviewer(me.role) || canSetLevels(me) ? html`
-      <h2 class="h2">${isManager(me.role) ? 'Club manager' : isReviewer(me.role) ? 'Head road captain' : 'Committee'}</h2>
-      ${isReviewer(me.role) ? html`
-      <a class="card link-card" href="#/summary"><div><p class="ride-title">Ride summaries</p><p class="muted">Finished rides: attendance, guests, miles, incidents. Download to Excel</p></div>
-        ${newToReview ? html`<span class="badge accent">${newToReview} new</span>` : ''}</a>` : ''}
-      ${isManager(me.role) ? html`
-      <a class="card link-card" href="#/odometer"><div><p class="ride-title">Odometer round</p><p class="muted">Every bike's latest reading, who is still to send theirs</p></div></a>` : ''}
-      ${canSetLevels(me) ? html`<a class="card link-card" href="#/members"><div><p class="ride-title">Members and levels</p><p class="muted">${isManager(me.role) ? 'Approve people, set Committee and Road captain' : 'Choose who is a Road captain'}</p></div>
-        ${pending ? html`<span class="badge accent">${pending} waiting</span>` : ''}</a>` : ''}
-      ${isManager(me.role) ? html`
-      <a class="card link-card" href="#/import-rides"><div><p class="ride-title">Import rides</p><p class="muted">Post the whole year's calendar from a spreadsheet</p></div></a>
-      <a class="card link-card" href="#/import"><div><p class="ride-title">Import members</p><p class="muted">Upload the Membermojo list</p></div></a>
-      <a class="card link-card" href="#/reports"><div><p class="ride-title">Attendance report</p><p class="muted">Rides and miles per person, CSV download</p></div></a>` : ''}` : ''}
 
     ${mode === 'demo' ? html`
       <h2 class="h2">Demo controls</h2>
@@ -794,7 +801,7 @@ export function membersView({ me, members }) {
   const crew = active.filter((m) => isStaff(m.role)).length;
   const committee = active.filter((m) => m.committee).length;
   return html`
-    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">${isManager(me.role) ? 'Club manager' : 'Committee'}</p>
     <h1 class="title">Members and levels</h1>
     <p class="muted">${isManager(me.role) ? 'Set each person\'s level. The head road captain gets ride summaries and downloads.' : 'You can make someone a Road captain, or take it away.'} ${plural(crew, 'person is', 'people are')} road crew and ${plural(committee, 'person is', 'people are')} on the committee.</p>
@@ -863,7 +870,7 @@ export function summaryView({ me, rows, from, to, incidentCount, selected, filte
     </div>`;
   };
   return html`
-    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">${isManager(me.role) ? 'Club manager' : 'Head road captain'}</p>
     <h1 class="title">Ride summaries</h1>
     ${fresh.length ? html`<div class="notice due-note" role="status"><strong>${plural(fresh.length, 'finished ride is', 'finished rides are')} new to review.</strong> Open a ride and tap “Mark as reviewed” once you've looked at it.</div>` : ''}
@@ -946,7 +953,7 @@ export function odometerView({ report, round, rounds, filter }) {
   const pct = report.rows.length ? Math.round((done / report.rows.length) * 100) : 0;
   const fpill = (key, label) => html`<button type="button" class="pill ${filter === key ? 'on' : ''}" data-action="odo-filter" data-filter="${key}" aria-pressed="${(filter === key) ? 'true' : 'false'}">${label}</button>`;
   return html`
-    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">Odometer round</h1>
     <p class="muted">Each member adds readings from their own log-in. A bike counts as done when it has a reading dated inside the round.</p>
@@ -979,7 +986,7 @@ export function reportsView({ rows, from, to }) {
   const people = totals.length;
   const odoMiles = totals.reduce((n, p) => n + p.miles, 0);
   return html`
-    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">Attendance</h1>
     <p class="muted">Everyone who was actually checked in, riders and pillions. Sign-ups don't count, only the road captains' register does.</p>
@@ -1014,14 +1021,14 @@ export function reportsView({ rows, from, to }) {
 export function importView({ parsed, text, result }) {
   const sample = 'First name,Last name,HOG number,HOG Expiry,Mobile number,Email,...';
   return html`
-    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">Import members</h1>
     <p class="muted">Export your member list from Membermojo as a CSV file and upload it here. Run it again whenever the list changes: existing members are updated, nobody is duplicated.</p>
     <div class="notice">${RIDER_FEATURES ? html`Each person links their account by entering their <strong>HOG number</strong> (or member number) and signing in with the <strong>same email</strong> as on this list.` : html`Road captains search this list to check riders in.`}
       The list is only visible to you. Date of birth, address and photo are never stored.</div>
     ${result ? html`<div class="notice" role="status"><strong>Done.</strong> ${plural(result.added, 'member', 'members')} added, ${result.updated} updated${result.skipped ? `, ${result.skipped} skipped` : ''}.</div>` : ''}
-    <div class="field"><label for="csvfile">Choose the CSV file</label><input id="csvfile" type="file" accept=".csv,text/csv,text/plain" data-change="import-file"></div>
+    <div class="field"><label for="csvfile">Choose the file <span class="muted">(CSV or Excel .xlsx)</span></label><input id="csvfile" type="file" accept=".csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-change="import-file"></div>
     <div class="field"><label for="csvtext">…or paste it here</label>
       <textarea id="csvtext" rows="5" data-change="import-text" placeholder="${sample}">${text || ''}</textarea></div>
     <div class="field"><label for="numsrc">Which column is the member number?</label>
@@ -1039,15 +1046,16 @@ export function importView({ parsed, text, result }) {
       <button class="btn primary block" type="button" data-action="import-go">Import ${plural(parsed.members.length, 'member', 'members')}</button>` : ''}`;
 }
 
-export function importRidesView({ parsed, text, result, template }) {
+export function importRidesView({ parsed, text, result, template, note }) {
   return html`
-    <a class="back" href="#/garage">${icon.back} ${RIDER_FEATURES ? 'Garage' : 'Account'}</a>
+    <a class="back" href="#/manage">${icon.back} Manage</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">Import rides</h1>
-    <p class="muted">Rides are planned a year ahead, so post them all at once. Put them in a spreadsheet, save it as CSV and upload it. Rides on the same date with the same name are skipped, so it is safe to run again.</p>
+    <p class="muted">Post the year's rides in one go from an Excel or Google Sheets spreadsheet, a CSV file, or a calendar export (.ics from Google Calendar or Outlook). Rides on the same date with the same name are skipped, so it is safe to run again.</p>
     <p><button class="link" type="button" data-action="rides-template">Download an example file</button></p>
     ${result ? html`<div class="notice" role="status"><strong>Done.</strong> ${plural(result.added, 'ride', 'rides')} posted${result.skipped ? `, ${result.skipped} skipped because they were already there` : ''}.</div>` : ''}
-    <div class="field"><label for="rfile">Choose the CSV file</label><input id="rfile" type="file" accept=".csv,text/csv,text/plain" data-change="rides-file"></div>
+    <div class="field"><label for="rfile">Choose a file <span class="muted">(Excel .xlsx, CSV or calendar .ics)</span></label><input id="rfile" type="file" accept=".xlsx,.csv,.ics,text/csv,text/plain,text/calendar,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" data-change="rides-file"></div>
+    ${note ? html`<div class="notice" role="status">${note}</div>` : ''}
     <div class="field"><label for="rtext">…or paste it here</label>
       <textarea id="rtext" rows="5" data-change="rides-text" placeholder="${template}">${text || ''}</textarea></div>
     <p class="muted small">Needed columns: ride name, date, meeting place, meeting time, finish place. Optional: miles, notes, end time.</p>

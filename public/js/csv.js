@@ -156,8 +156,8 @@ export function buildMembers(rows, { numberFrom = 'auto' } = {}) {
 // Importing a year of planned rides
 // ---------------------------------------------------------------------------
 const RIDE_ALIASES = {
-  title: ['ride', 'ride name', 'title', 'name', 'event', 'ride title'],
-  ride_date: ['date', 'ride date'],
+  title: ['ride', 'ride name', 'title', 'name', 'event', 'ride title', 'subject', 'event name'],
+  ride_date: ['date', 'ride date', 'start date', 'event date'],
   meet_place: ['meet place', 'meeting place', 'meet', 'start', 'start place', 'start location', 'meet at', 'meet location'],
   meet_time: ['meet time', 'meeting time', 'time', 'start time', 'kickstands up'],
   meet_detail: ['meet detail', 'meeting detail', 'meet where exactly'],
