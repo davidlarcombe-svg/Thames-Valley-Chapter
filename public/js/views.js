@@ -39,7 +39,7 @@ export function page({ me, active, mode, pending = 0, viewAs = null }, content, 
     ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${DEMO_FORCED ? html` · <a href="?demo=0#/">leave the demo</a>` : RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
     ${viewAs && viewAs !== 'manager' ? html`<div class="demo-banner view-banner">Viewing as ${LEVELS[viewAs]} · <button type="button" class="linklike" data-action="view-as" data-level="manager">back to club manager</button></div>` : ''}
     <header class="topbar">
-      <a class="brand" href="#/" aria-label="Thames Valley Chapter, home">
+      <a class="brand" href="#/home" aria-label="Thames Valley Chapter, home">
         <img src="icons/logo-96.png" alt="" width="40" height="40">
         <span class="brand-text"><b>THAMES VALLEY</b><small>CHAPTER</small></span>
       </a>
@@ -96,6 +96,52 @@ function monthGroups(groups, card, openMonths = {}) {
   });
 }
 
+/** The front door: club logo, the main buttons, and the Larco credit at the bottom. */
+export function homeView({ signedIn = false, latestNews = null }) {
+  return html`<main id="main" class="home">${homeBody({ signedIn, latestNews })}</main>`;
+}
+export function homeBody({ signedIn = false, latestNews = null }) {
+  return html`<div class="home">
+      ${signedIn ? '' : html`<div class="home-top"><button class="btn primary small signin-chip" type="button" data-action="show-signin">Sign in</button></div>`}
+      <div class="home-hero">
+        <img class="home-logo" src="icons/icon-512.png" alt="Thames Valley Chapter" width="220" height="220">
+        <p class="home-name"><b>THAMES VALLEY</b><span>CHAPTER</span></p>
+      </div>
+      <nav class="home-buttons" aria-label="Main">
+        <a class="btn primary block big" href="${signedIn ? '#/' : '#/public'}">Upcoming rides</a>
+        <a class="btn outline block big" href="#/news">News${latestNews ? html`<span class="home-news-date">${niceDate(latestNews.published_on)}</span>` : ''}</a>
+      </nav>
+      <footer class="home-foot">${larcoCredit(true)}</footer>
+    </div>`;
+}
+
+/** Club news: newest first. The club manager can post, edit and delete. */
+export function newsView({ items, canEdit = false, editing = null }) {
+  const form = (n) => html`
+    <form class="card stack" data-form="news" data-id="${n?.id || ''}">
+      <h2 class="h2">${n ? 'Edit news' : 'Post news'}</h2>
+      <div class="field"><label for="nt">Headline</label><input id="nt" name="title" required maxlength="120" value="${n?.title || ''}"></div>
+      <div class="field"><label for="nb">Message</label><textarea id="nb" name="body" rows="5" maxlength="4000" required>${n?.body || ''}</textarea></div>
+      <div class="field"><label for="nd">Date</label><input id="nd" name="published_on" type="date" value="${n?.published_on || todayStr()}" required></div>
+      <p class="muted small">Everyone can see news, including people who aren't signed in.</p>
+      <div class="row-actions"><button class="btn primary" type="submit">${n ? 'Save' : 'Post'}</button>
+        ${n ? html`<button class="btn ghost" type="button" data-action="news-cancel">Cancel</button>` : ''}</div>
+    </form>`;
+  return html`
+    <a class="back" href="#/home">${icon.back} Home</a>
+    <h1 class="title">News</h1>
+    ${canEdit && !editing ? form(null) : ''}
+    ${items.length ? html`<div class="stack">${items.map((n) => (editing === n.id ? form(n) : html`
+      <article class="card news-item">
+        <p class="muted small">${longDate(n.published_on)}</p>
+        <h2 class="ride-title">${n.title}</h2>
+        <p class="news-body">${n.body}</p>
+        ${canEdit ? html`<div class="row-actions">
+          <button class="btn ghost small" type="button" data-action="news-edit" data-id="${n.id}">Edit</button>
+          <button class="btn ghost small" type="button" data-action="news-delete" data-id="${n.id}">Delete</button></div>` : ''}
+      </article>`))}</div>` : html`<p class="empty">No news yet.</p>`}`;
+}
+
 export function publicRidesView({ rides, openMonths = {} }) {
   const card = (r) => {
     const p = dateParts(r.ride_date);
@@ -120,6 +166,7 @@ export function publicRidesView({ rides, openMonths = {} }) {
   };
   const groups = groupByMonth(rides);
   return authShell(html`
+    <a class="back" href="#/">${icon.back} Home</a>
     <h1 class="title">Upcoming rides</h1>
     <p class="muted">Open to everyone. No sign-in needed.</p>
     ${rides.length ? monthGroups(groups, card, openMonths)
@@ -129,7 +176,7 @@ export function publicRidesView({ rides, openMonths = {} }) {
 
 export function signInView({ step, email, name, error }) {
   return authShell(html`
-    <p><button class="link" type="button" data-action="hide-signin">← Upcoming rides</button></p>
+    <p><button class="link" type="button" data-action="hide-signin">← Back</button></p>
     <h1 class="title">Sign in</h1>
     <p class="muted">${RIDER_FEATURES ? 'Use the email address the club has for you. ' : 'For road captains and the club manager. '}No password to remember.</p>
     ${error ? html`<div class="notice danger" role="alert">${error}</div>` : ''}
@@ -589,6 +636,7 @@ export function manageView({ me, pending = 0, newToReview = 0 }) {
       ${card('#/summary', 'Ride summaries', 'Finished rides: attendance, guests, miles, incidents. Download to Excel', newToReview ? html`<span class="badge accent">${newToReview} new</span>` : '')}
       ${mgr ? card('#/new', 'Post a ride', 'Add a single ride to the calendar') : ''}
       ${mgr ? card('#/import-rides', 'Import rides', 'The whole calendar from Excel, CSV or a calendar file') : ''}` : ''}
+    ${mgr ? html`<h2 class="h2">Club</h2>${card('#/news', 'News', 'Post club news for everyone to see')}` : ''}
     ${mgr || canSetLevels(me) ? html`<h2 class="h2">Members</h2>` : ''}
     ${canSetLevels(me) ? card('#/members', 'Members and levels', mgr ? 'Approve people, set Road captain, Head road captain and Committee' : 'Choose who is a Road captain', pending ? html`<span class="badge accent">${pending} waiting</span>` : '') : ''}
     ${mgr ? html`

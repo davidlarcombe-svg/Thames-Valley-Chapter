@@ -273,3 +273,20 @@ button.avatar { color: inherit; cursor: pointer; padding: 0; }
 /* ride page: are you coming */
 .coming .rsvp.big { justify-content: stretch; }
 .coming .rsvp.big .btn { flex: 1; }
+
+/* home screen */
+main.home { padding-top: 0; }
+div.home { display: flex; flex-direction: column; min-height: calc(100vh - 190px); min-height: calc(100dvh - 190px); }
+main.home > div.home { min-height: 100vh; min-height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
+.home-top { display: flex; justify-content: flex-end; padding-top: 14px; min-height: 54px; }
+.home-hero { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 4vh 0 5vh; min-height: 30vh; }
+.home-logo { width: min(220px, 52vw); height: auto; border-radius: 28px; }
+.home-name { display: flex; flex-direction: column; align-items: center; line-height: 1; }
+.home-name b { font: 700 28px var(--head); letter-spacing: .06em; }
+.home-name span { color: var(--orange); font: 600 14px var(--head); letter-spacing: .4em; margin-top: 6px; }
+.home-buttons { display: flex; flex-direction: column; gap: 14px; }
+.btn.big { min-height: 60px; font-size: 18px; position: relative; }
+.home-news-date { position: absolute; right: 18px; font-size: 12px; color: var(--muted); font-weight: 400; }
+.home-foot { margin-top: auto; padding: 40px 0 24px; }
+.home-foot .larco { margin-top: 0; }
+.news-body { white-space: pre-line; }

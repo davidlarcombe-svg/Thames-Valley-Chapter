@@ -159,7 +159,11 @@ function seed() {
     { member_number: 'TV204', full_name: 'Anita Shah', email: '', mobile: '07700 900644', hog_number: 'H110901', hog_expiry: d(210), member_status: 'Active', emergency_name: 'Raj Shah', emergency_relationship: 'Brother', emergency_phone: '07700 900645', first_aid: '', advanced_rider: '' },
     { member_number: 'TV205', full_name: 'Debbie Cross', email: '', mobile: '07700 900655', hog_number: '', hog_expiry: '', member_status: 'Active', emergency_name: '', emergency_relationship: '', emergency_phone: '', first_aid: '', advanced_rider: '' },
   ];
-  return { v: 4, seededOn: t, members, bikes, rides, signups, checkins, directory, readings, incidents };
+  const news = [
+    { id: 'n1', title: 'Ride calendar for next year is up', body: 'All of next year\'s rides are now in the app. Tap "Going" on the ones you fancy so the road captains know who to expect.', published_on: d(-2), created_at: d(-2) },
+    { id: 'n2', title: 'Christmas lights run: thank you', body: 'Thanks to everyone who came out for the Christmas lights run, and to the road captains for keeping us together.', published_on: d(-9), created_at: d(-9) },
+  ];
+  return { v: 4, seededOn: t, members, bikes, rides, signups, checkins, directory, readings, incidents, news };
 }
 
 export function createDemoStore() {
@@ -373,6 +377,20 @@ export function createDemoStore() {
     },
 
     /** What a visitor who has not signed in sees: upcoming rides only. */
+    async listNews() {
+      return (db.news || []).slice().sort((a, b) => b.published_on.localeCompare(a.published_on) || b.created_at.localeCompare(a.created_at));
+    },
+    async saveNews(row, id) {
+      if (!isMgr()) throw new Error("You don't have permission to do that.");
+      db.news ||= [];
+      if (id) Object.assign(db.news.find((n) => n.id === id), row);
+      else db.news.push({ id: `n-${Date.now()}`, created_at: new Date().toISOString(), ...row });
+      save();
+    },
+    async deleteNews(id) {
+      if (!isMgr()) throw new Error("You don't have permission to do that.");
+      db.news = (db.news || []).filter((n) => n.id !== id); save();
+    },
     async listPublicRides() {
       return db.rides.filter((r) => r.status !== 'draft' && r.ride_date >= todayStr())
         .sort((a, b) => a.ride_date.localeCompare(b.ride_date) || a.meet_time.localeCompare(b.meet_time))

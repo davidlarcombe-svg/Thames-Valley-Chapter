@@ -951,3 +951,33 @@ $$;
 
 revoke execute on function public.set_member_level(uuid, text), public.ride_going_counts(), public.ride_summaries(date, date) from public, anon;
 grant  execute on function public.set_member_level(uuid, text), public.ride_going_counts(), public.ride_summaries(date, date) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Club news (home screen "News" button). Public to read, club manager to write.
+-- ---------------------------------------------------------------------------
+create table public.news (
+  id           uuid primary key default gen_random_uuid(),
+  title        text not null check (char_length(title) between 1 and 120),
+  body         text not null check (char_length(body) between 1 and 4000),
+  published_on date not null default current_date,
+  created_by   uuid default auth.uid(),
+  created_at   timestamptz not null default now(),
+  constraint news_created_by_fkey foreign key (created_by) references public.profiles (id) on delete set null
+);
+create index news_published_idx on public.news (published_on desc, created_at desc);
+alter table public.news enable row level security;
+revoke all on public.news from anon;
+grant select, insert, update, delete on public.news to authenticated;
+create policy news_select on public.news for select to authenticated using (true);
+create policy news_insert on public.news for insert to authenticated with check (public.is_manager());
+create policy news_update on public.news for update to authenticated using (public.is_manager()) with check (public.is_manager());
+create policy news_delete on public.news for delete to authenticated using (public.is_manager());
+create function public.public_news()
+returns table (id uuid, title text, body text, published_on date, created_at timestamptz)
+language sql stable security definer set search_path = ''
+as $$
+  select n.id, n.title, n.body, n.published_on, n.created_at from public.news n
+   order by n.published_on desc, n.created_at desc limit 100
+$$;
+revoke execute on function public.public_news() from public;
+grant  execute on function public.public_news() to anon, authenticated;

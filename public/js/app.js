@@ -93,6 +93,13 @@ async function getPage(r) {
       if (r.name === 'edit' && !data) return { active: 'rides', content: V.messageView('Ride not found', 'It may have been removed.') };
       return { active: 'new', content: V.rideFormView({ ride: data?.ride, members }) };
     }
+    case 'home': {
+      const news = await store.listNews().catch(() => []);
+      return { active: 'home', content: V.homeBody({ signedIn: true, latestNews: news[0] }) };
+    }
+    case 'news': {
+      return { active: 'home', content: V.newsView({ items: await store.listNews(), canEdit: isManager(me.role), editing: ui.newsEditing }) };
+    }
     case 'manage': {
       if (!isReviewer(me.role) && !canSetLevels(me)) return notAvailable('This is for the club manager, head road captain and committee.');
       const [members, recent] = await Promise.all([
@@ -155,8 +162,19 @@ async function render() {
   const token = ++renderToken;
   const scroll = window.scrollY;
   try {
-    if (location.hash === '#/public' || (!session && !ui.showSignin && ui.signin.step === 'email' && !ui.signin.error)) {
+    const signedOutBrowsing = !session && !ui.showSignin && ui.signin.step === 'email' && !ui.signin.error;
+    const where = route().name;
+    if (location.hash === '#/public' || (signedOutBrowsing && where === 'public')) {
       $app.innerHTML = V.publicRidesView({ rides: await store.listPublicRides(), openMonths: ui.openMonths.public });
+      return;
+    }
+    if (signedOutBrowsing && where === 'news') {
+      $app.innerHTML = V.authShell(V.newsView({ items: await store.listNews() }), html`<button class="btn primary small signin-chip" type="button" data-action="show-signin">Sign in</button>`);
+      return;
+    }
+    if (signedOutBrowsing) {
+      const news = await store.listNews().catch(() => []);
+      $app.innerHTML = V.homeView({ signedIn: false, latestNews: news[0] });
       return;
     }
     if (!session) {
@@ -395,6 +413,12 @@ const actions = {
     return redraw();
   },
   'modal-close'() { ui.modal = null; return redraw(); },
+  'news-edit'(el) { ui.newsEditing = el.dataset.id; return redraw(); },
+  'news-cancel'() { ui.newsEditing = null; return redraw(); },
+  'news-delete'(el) {
+    if (!confirm('Delete this news item? This cannot be undone.')) return;
+    return act(() => store.deleteNews(el.dataset.id), 'News deleted');
+  },
   'menu-toggle'(el) {
     const menu = document.getElementById('user-menu');
     if (!menu) return;
@@ -492,7 +516,7 @@ const actions = {
   approve(el) { return act(() => store.approveMember(el.dataset.id), 'Member approved'); },
 
   // sign-in
-  'show-signin'() { ui.showSignin = true; if (location.hash === '#/public') location.hash = '#/'; return render(); },
+  'show-signin'() { ui.showSignin = true; return render(); },
   'hide-signin'() { ui.showSignin = false; ui.signin = { step: 'email', email: '', name: '', error: '' }; return render(); },
   'signin-restart'() { ui.signin = { step: 'email', email: ui.signin.email, name: ui.signin.name, error: '' }; return render(); },
   refresh() { return render(); },
@@ -615,6 +639,13 @@ const forms = {
     if (from > to) { toast('The start date is after the end date', true); return; }
     Object.assign(ui.summary, { from, to });
     return render();
+  },
+  news(f, form) {
+    const row = { title: String(f.get('title') || '').trim(), body: String(f.get('body') || '').trim(), published_on: String(f.get('published_on') || todayStr()) };
+    if (!row.title || !row.body) { toast('Add a headline and a message', true); return; }
+    const id = form.dataset.id || undefined;
+    ui.newsEditing = null;
+    return act(() => store.saveNews(row, id), id ? 'News updated' : 'News posted');
   },
   profile(f) {
     return act(() => store.updateMe(Object.fromEntries(f)), 'Details saved');

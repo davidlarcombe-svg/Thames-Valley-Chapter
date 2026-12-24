@@ -128,6 +128,13 @@ export function createSupabaseStore(sb) {
     // ---------------------------------------------------------------- rides
     /** Upcoming rides for anyone, signed in or not. No member data. */
     async listPublicRides() { return ok(await sb.rpc('public_rides')); },
+    async listNews() { return ok(await sb.rpc('public_news')); },
+    async saveNews(row, id) {
+      const clean = { title: row.title, body: row.body, published_on: row.published_on };
+      if (id) ok(await sb.from('news').update(clean).eq('id', id));
+      else ok(await sb.from('news').insert(clean));
+    },
+    async deleteNews(id) { ok(await sb.from('news').delete().eq('id', id)); },
     async listRides() {
       const id = uid();
       const rides = await allRows(() => sb.from('rides').select('*')
