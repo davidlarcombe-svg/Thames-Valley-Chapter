@@ -16,6 +16,14 @@ const $toast = document.getElementById('toast');
 let store;
 let me = null;
 let realMe = null;
+const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/** Keep what's been typed in the email form when the screen redraws. */
+function saveMailDraft() {
+  ui.mail ||= { audience: 'everyone' };
+  const su = document.getElementById('esu'); const bo = document.getElementById('ebo');
+  if (su) ui.mail.subject = su.value;
+  if (bo) ui.mail.body = bo.value;
+}
 const readViewAs = () => { try { return localStorage.getItem('tvc-view-as'); } catch { return null; } };
 let session = null;
 const thisYear = new Date().getFullYear();
@@ -102,9 +110,11 @@ async function getPage(r) {
     }
     case 'committee': {
       if (!(me.committee || isManager(me.role))) return notAvailable('The committee calendar is for committee members and the club manager.');
-      const items = await store.listMeetings();
+      const [items, counts, sent] = await Promise.all([store.listMeetings(), store.emailCounts().catch(() => null), store.listEmails().catch(() => [])]);
       ui.meetings = items;
-      return { active: 'manage', content: V.committeeView({ items, editing: ui.meetingEditing, adding: ui.meetingAdding }) };
+      ui.mail ||= { audience: 'everyone' };
+      ui.mail.counts = counts;
+      return { active: 'manage', content: V.committeeView({ items, editing: ui.meetingEditing, adding: ui.meetingAdding, showAll: ui.meetingsAll, mail: ui.mail, counts, sent, mailReady: !!(window.APP_CONFIG || {}).EMAIL_READY }) };
     }
     case 'manage': {
       if (!isReviewer(me.role) && !canSetLevels(me)) return notAvailable('This is for the club manager, head road captain and committee.');
@@ -421,6 +431,9 @@ const actions = {
     return redraw();
   },
   'modal-close'() { ui.modal = null; return redraw(); },
+  'meetings-all'() { ui.meetingsAll = !ui.meetingsAll; return redraw(); },
+  'email-pick'(el) { saveMailDraft(); ui.mail.member = { member_number: el.dataset.number, full_name: el.dataset.name }; return redraw(); },
+  'email-unpick'() { saveMailDraft(); ui.mail.member = null; return redraw(); },
   'meeting-add'() { ui.meetingAdding = true; ui.meetingEditing = null; return redraw().then(() => document.getElementById('md')?.focus()); },
   'meeting-edit'(el) { ui.meetingEditing = el.dataset.id; ui.meetingAdding = false; return redraw(); },
   'meeting-cancel'() { ui.meetingEditing = null; ui.meetingAdding = false; return redraw(); },
@@ -679,6 +692,24 @@ const forms = {
     Object.assign(ui.summary, { from, to });
     return render();
   },
+  async email(f) {
+    const m = ui.mail || {};
+    const audience = String(f.get('audience') || 'everyone');
+    const subject = String(f.get('subject') || '').trim();
+    const body = String(f.get('body') || '').trim();
+    if (audience === 'member' && !m.member) { toast('Choose the member to send to', true); return; }
+    if (!subject || !body) { toast('Add a subject and a message', true); return; }
+    const n = audience === 'member' ? 1 : m.counts?.[audience] ?? 0;
+    const who = audience === 'member' ? m.member.full_name : ({ everyone: 'everyone', captains: 'all road captains', committee: 'the committee' })[audience];
+    if (!n) { toast('Nobody to send to in that group yet', true); return; }
+    if (!confirm(`Send "${subject}" to ${who}${audience === 'member' ? '' : ` (${n} ${n === 1 ? 'person' : 'people'})`}?`)) return;
+    try {
+      await store.queueEmail({ audience, member: m.member?.member_number, subject, body });
+      ui.mail = { audience: 'everyone' };
+      toast((window.APP_CONFIG || {}).EMAIL_READY ? 'Email sent' : 'Email queued. It goes out once the email sender is set up');
+    } catch (e) { fail(e); }
+    return redraw();
+  },
   meeting(f, form) {
     const row = { title: String(f.get('title') || '').trim(), meet_on: String(f.get('meet_on') || ''), meet_time: String(f.get('meet_time') || ''), place: String(f.get('place') || '').trim(), notes: String(f.get('notes') || '').trim() };
     if (!row.title || !row.meet_on || !row.place) { toast('Add what, the date and where', true); return; }
@@ -785,6 +816,8 @@ document.addEventListener('change', (ev) => {
     ui.rides.text = el.value; ui.rides.result = null; ui.rides.note = ''; render();
   } else if (kind === 'import-number') {
     ui.import.numberFrom = el.value; render();
+  } else if (kind === 'email-audience') {
+    saveMailDraft(); ui.mail.audience = el.value; if (el.value !== 'member') ui.mail.member = null; redraw();
   } else if (kind === 'sum-pick') {
     if (el.checked) ui.summary.selected.add(el.dataset.id); else ui.summary.selected.delete(el.dataset.id);
     redraw();
@@ -819,6 +852,20 @@ document.addEventListener('input', (ev) => {
         if (seq !== dirSeq) return; // a newer search has started
         const done = new Set((ui.regRows || []).filter((r) => r.checkin).flatMap((r) => [r.member_number, r.rider_id].filter(Boolean)));
         box.innerHTML = V.directoryResults(list, q, done).toString();
+      } catch (e) { fail(e); }
+    }, 250);
+  } else if (kind === 'email-member-search') {
+    const q = ev.target.value;
+    clearTimeout(dirTimer);
+    const seq = ++dirSeq;
+    dirTimer = setTimeout(async () => {
+      const box = document.getElementById('email-results');
+      if (!box) return;
+      try {
+        const list = await store.searchEmailMembers(q);
+        if (seq !== dirSeq) return;
+        box.innerHTML = list.map((x) => `<li><button type="button" class="dir-item" data-action="email-pick" data-number="${escAttr(x.member_number)}" data-name="${escAttr(x.full_name)}"><span>${escAttr(x.full_name)}</span><span class="muted">${escAttr(x.member_number)}</span></button></li>`).join('')
+          || (q.trim().length >= 2 ? '<li class="muted small">No match</li>' : '');
       } catch (e) { fail(e); }
     }, 250);
   } else if (kind === 'reg-search') {

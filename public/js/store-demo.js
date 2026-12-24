@@ -171,6 +171,7 @@ function seed() {
   return { v: 4, seededOn: t, members, bikes, rides, signups, checkins, directory, readings, incidents, news, meetings };
 }
 
+const AUDIENCE_LABEL = { everyone: 'everyone', captains: 'road captains', committee: 'the committee', member: 'one member' };
 export function createDemoStore() {
   let db;
   const listeners = new Set();
@@ -382,6 +383,33 @@ export function createDemoStore() {
     },
 
     /** What a visitor who has not signed in sees: upcoming rides only. */
+    // ------------------------------------------------------------ committee emails (queued until the email sender is set up)
+    async emailCounts() {
+      if (!(isMgr() || me().committee)) throw new Error("You don't have permission to do that.");
+      return {
+        everyone: db.directory.length,
+        captains: db.members.filter((m) => m.approved && (m.role === 'captain' || m.role === 'head_captain')).length,
+        committee: db.members.filter((m) => m.approved && m.committee).length,
+      };
+    },
+    async searchEmailMembers(q) {
+      const t = String(q || '').trim().toLowerCase();
+      if (t.length < 2) return [];
+      return db.directory.filter((x) => x.full_name.toLowerCase().includes(t) || x.member_number.toLowerCase().startsWith(t))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name, 'en-GB')).slice(0, 12)
+        .map((x) => ({ member_number: x.member_number, full_name: x.full_name }));
+    },
+    async queueEmail({ audience, member, subject, body }) {
+      const counts = await this.emailCounts();
+      const n = audience === 'member' ? 1 : counts[audience] || 0;
+      db.emails ||= [];
+      db.emails.unshift({ id: `em-${Date.now()}`, audience, member_number: member || null, subject, body, recipient_count: n, status: 'queued', created_at: new Date().toISOString(), created_by: ME });
+      save();
+      return n;
+    },
+    async listEmails() {
+      return (db.emails || []).map((e) => ({ ...e, audience_label: AUDIENCE_LABEL[e.audience], created_by_name: nameOf(e.created_by) }));
+    },
     async listMeetings() {
       if (!(isMgr() || me().committee)) throw new Error("You don't have permission to do that.");
       return (db.meetings || []).slice().sort((a, b) => a.meet_on.localeCompare(b.meet_on) || String(a.meet_time).localeCompare(String(b.meet_time)));
@@ -537,7 +565,9 @@ export function createDemoStore() {
       save();
     },
     async deleteIncident(id) {
-      if (!isMgr()) throw new Error("You don't have permission to do that.");
+      const inc = db.incidents.find((i) => i.id === id);
+      const closed = db.rides.find((r) => r.id === inc?.ride_id)?.register_closed;
+      if (!(isMgr() || (staffNow() && !closed))) throw new Error("You don't have permission to do that.");
       db.incidents = db.incidents.filter((i) => i.id !== id); save();
     },
 

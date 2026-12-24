@@ -799,7 +799,9 @@ create policy incidents_insert on public.ride_incidents for insert to authentica
   with check (public.is_staff() and reported_by = (select auth.uid()));
 create policy incidents_update on public.ride_incidents for update to authenticated
   using (public.is_manager()) with check (public.is_manager());
-create policy incidents_delete on public.ride_incidents for delete to authenticated using (public.is_manager());
+create policy incidents_delete on public.ride_incidents for delete to authenticated
+  using (public.is_manager()
+         or (public.is_staff() and not exists (select 1 from public.rides r where r.id = ride_id and r.register_closed)));
 
 
 -- ---------------------------------------------------------------------------

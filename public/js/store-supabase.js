@@ -45,6 +45,7 @@ async function inChunks(ids, make) {
   return out;
 }
 
+const AUDIENCE_LABEL = { everyone: 'everyone', captains: 'road captains', committee: 'the committee', member: 'one member' };
 export function createSupabaseStore(sb) {
   let session = null;
   const listeners = new Set();
@@ -129,6 +130,16 @@ export function createSupabaseStore(sb) {
     /** Upcoming rides for anyone, signed in or not. No member data. */
     async listPublicRides() { return ok(await sb.rpc('public_rides')); },
     async listNews() { return ok(await sb.rpc('public_news')); },
+    async emailCounts() { return (ok(await sb.rpc('email_audience_counts')) || [])[0] || { everyone: 0, captains: 0, committee: 0 }; },
+    async searchEmailMembers(q) { return String(q || '').trim().length < 2 ? [] : ok(await sb.rpc('email_member_search', { p_q: q })); },
+    async queueEmail({ audience, member, subject, body }) {
+      return ok(await sb.rpc('queue_email', { p_audience: audience, p_member: member || null, p_subject: subject, p_body: body }));
+    },
+    async listEmails() {
+      const rows = ok(await sb.from('email_outbox').select('id, audience, member_number, subject, recipient_count, status, created_at, created_by').order('created_at', { ascending: false }).limit(50));
+      const names = await profilesById(unique(rows.map((r) => r.created_by)));
+      return rows.map((e) => ({ ...e, audience_label: AUDIENCE_LABEL[e.audience], created_by_name: names[e.created_by]?.full_name || '' }));
+    },
     async listMeetings() { return ok(await sb.from('committee_meetings').select('*').order('meet_on').order('meet_time').limit(500)); },
     async saveMeeting(row, id) {
       const clean = { title: row.title, meet_on: row.meet_on, meet_time: row.meet_time || null, place: row.place, notes: row.notes || null };

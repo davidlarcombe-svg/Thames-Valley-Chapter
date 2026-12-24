@@ -8,4 +8,6 @@ window.APP_CONFIG = {
   RIDER_FEATURES: true,
   // Turn on once the sign-in email includes a code (needs the club's own email sender in Supabase).
   SIGNIN_CODE: false,
+  // Turn on once the email sender (Resend) and the send function are set up.
+  EMAIL_READY: false,
 };

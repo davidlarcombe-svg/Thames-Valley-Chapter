@@ -290,3 +290,17 @@ main.home > div.home { min-height: 100vh; min-height: 100dvh; padding-bottom: en
 .home-foot { margin-top: auto; padding: 40px 0 24px; }
 .home-foot .larco { margin-top: 0; }
 .news-body { white-space: pre-line; }
+
+/* check-in: call buttons together, search stays in view */
+.reg-calls { display: flex; gap: 8px; margin-top: 8px; }
+.reg-calls .btn { flex: 1; justify-content: center; }
+.reg-details > summary { margin-top: 4px; }
+.field.reg-search { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 8px 0; margin: 0; }
+/* committee calendar */
+.card.meet { padding: 10px 14px; }
+.card.meet > summary { list-style: none; display: flex; align-items: center; gap: 12px; cursor: pointer; min-height: 52px; }
+.card.meet > summary::-webkit-details-marker { display: none; }
+.card.meet > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); flex: none; }
+.card.meet[open] > summary::after { transform: rotate(-135deg); }
+.meet-body { padding: 10px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.email-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
