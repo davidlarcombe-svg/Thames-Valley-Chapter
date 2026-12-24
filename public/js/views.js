@@ -115,7 +115,7 @@ export function homeBody({ signedIn = false, latestNews = null }) {
 }
 
 /** Club news: newest first. The club manager can post, edit and delete. */
-export function newsView({ items, canEdit = false, editing = null }) {
+export function newsView({ items, canEdit = false, editing = null, back = '' }) {
   const form = (n) => html`
     <form class="card stack" data-form="news" data-id="${n?.id || ''}">
       <h2 class="h2">${n ? 'Edit news' : 'Post news'}</h2>
@@ -127,8 +127,8 @@ export function newsView({ items, canEdit = false, editing = null }) {
         ${n ? html`<button class="btn ghost" type="button" data-action="news-cancel">Cancel</button>` : ''}</div>
     </form>`;
   return html`
-    <a class="back" href="#/">${icon.back} Home</a>
-    <h1 class="title">News</h1>
+    <a class="back" href="${back || '#/'}">${icon.back} ${back ? 'Manage' : 'Home'}</a>
+    <h1 class="title">${canEdit ? 'Post news' : 'News'}</h1>
     ${canEdit && !editing ? form(null) : ''}
     ${items.length ? html`<div class="stack">${items.map((n) => (editing === n.id ? form(n) : html`
       <article class="card news-item">
@@ -507,7 +507,7 @@ export function registerView({ me, reg }, ui) {
       ${closed
         ? (isManager(me.role) ? html`<button class="btn primary" type="button" data-action="register-toggle" data-id="${ride.id}" data-closed="1">Reopen register</button>` : '')
         : ride.ride_date > todayStr()
-          ? html`<button class="btn primary" type="button" disabled title="You can finish a ride on the day">Finish on ${shortDate(ride.ride_date)}</button>`
+          ? (ride.status === 'cancelled' ? html`<button class="btn primary" type="button" disabled>Cancelled</button>` : html`<button class="btn outline danger" type="button" data-action="cancel-go" data-id="${ride.id}">Cancel ride</button>`)
           : html`<button class="btn primary" type="button" data-action="finish-open">Finish ride</button>`}
     </div>
     ${ui.modal?.type === 'walkup' ? walkupModal(ui.modal) : ''}
@@ -752,40 +752,45 @@ export function committeeView({ me, items, editing = null, adding = false, showA
   const shown = showAll ? upcoming : upcoming.slice(0, 2);
     return html`
     <a class="back" href="#/manage">${icon.back} Manage</a>
-    <p class="eyebrow">Committee only</p>
-    <h1 class="title">Committee calendar</h1>
+    <h1 class="title one-line">Committee calendar</h1>
     ${adding ? form(null) : html`<button class="btn primary" type="button" data-action="meeting-add">+ Add a meeting</button>`}
     <h2 class="h2">Coming up</h2>
     ${shown.length ? html`<div class="stack">${shown.map(item)}</div>` : html`<p class="empty">No meetings in the diary.</p>`}
     ${upcoming.length > 2 ? html`<button class="btn ghost small" type="button" data-action="meetings-all">${showAll ? 'Show the next 2 only' : `Show all ${upcoming.length} coming up`}</button>` : ''}
     ${past.length ? html`<details class="month-group"><summary class="h2 month"><span>Past meetings</span><span class="month-count">${past.length}</span></summary><div class="stack">${past.map(item)}</div></details>` : ''}
 
-    ${emailPanel({ me, mail, counts, sent, mailReady, members })}
-    <p class="muted small">Only committee members and the club manager can see this. Email reminders can be added once the club's email sender is set up.</p>`;
+    ${emailPanel({ me, mail, counts, sent, mailReady, members })}`;
 }
 
 /** The Manage tab: the club manager's, head road captain's and committee's screens in one place. */
-export function manageView({ me, pending = 0, newToReview = 0 }) {
-  const card = (href, title, text, badge = '') => html`<a class="card link-card" href="${href}"><div><p class="ride-title">${title}</p><p class="muted">${text}</p></div>${badge}</a>`;
+export function manageView({ me, pending = 0, newToReview = 0, open = {} }) {
+  const card = (href, title, text = '', badge = '') => html`<a class="card link-card compact" href="${href}"><div><p class="ride-title">${title}</p>${text ? html`<p class="muted small">${text}</p>` : ''}</div>${badge}</a>`;
   const mgr = isManager(me.role);
+  const rev = isReviewer(me.role);
+  const com = me.committee || mgr;
+  const section = (key, title, body, badge = '') => html`
+    <details class="manage-section" data-section="${key}" ${attr(!!open[key], 'open')}>
+      <summary class="h2 month"><span>${title}</span>${badge}</summary>
+      <div class="stack">${body}</div>
+    </details>`;
+  const badge = (n, word) => (n ? html`<span class="badge accent">${n} ${word}</span>` : '');
   return html`
-    <p class="eyebrow">${mgr ? 'Club manager' : isReviewer(me.role) ? 'Head road captain' : 'Committee'}</p>
+    <p class="eyebrow">${mgr ? 'Club manager' : rev ? 'Head road captain' : 'Committee'}</p>
     <h1 class="title">Manage</h1>
-    ${isReviewer(me.role) ? html`
-      <h2 class="h2">Rides</h2>
-      ${card('#/summary', 'Ride summaries', 'Finished rides: attendance, guests, miles, incidents', newToReview ? html`<span class="badge accent">${newToReview} new</span>` : '')}
-      ${card('#/emails', 'Emails', me.committee || mgr ? 'Email everyone, a group or chosen members' : 'Email road captains or chosen members')}
-      ${mgr ? card('#/new', 'Post a ride', 'Add a single ride to the calendar') : ''}
-      ${mgr ? card('#/import-rides', 'Import rides', 'The whole calendar from Excel, CSV or a calendar file') : ''}` : ''}
-    ${mgr ? html`<h2 class="h2">Club</h2>${card('#/news', 'News', 'Post club news for everyone to see')}` : ''}
-    ${me.committee || mgr ? html`<h2 class="h2">Committee</h2>${card('#/committee', 'Committee calendar', 'Committee meetings: when, where and who is coming')}
-      ${!isReviewer(me.role) ? card('#/emails', 'Emails', 'Email everyone, a group or chosen members') : ''}` : ''}
-    ${mgr || canSetLevels(me) ? html`<h2 class="h2">Members</h2>` : ''}
-    ${canSetLevels(me) ? card('#/members', 'Members and levels', mgr ? 'Approve people, set Road captain, Head road captain and Committee' : 'Choose who is a Road captain', pending ? html`<span class="badge accent">${pending} waiting</span>` : '') : ''}
-    ${mgr ? html`
-      ${card('#/import', 'Import members', 'Upload the Membermojo list (CSV or Excel)')}
-      ${card('#/odometer', 'Odometer round', "Every bike's latest reading, and who is still to send theirs")}
-      ${card('#/reports', 'Attendance report', 'Rides and miles per person, CSV download')}` : ''}`;
+    ${rev ? section('rides', 'Rides', html`
+      ${card('#/summary', 'Ride summaries', '', badge(newToReview, 'new'))}
+      ${mgr ? card('#/new', 'Post a ride', 'Add one ride') : ''}
+      ${mgr ? card('#/import-rides', 'Import rides', 'Excel, CSV or calendar') : ''}`, badge(newToReview, 'new')) : ''}
+    ${section('club', 'Emails and news', html`
+      ${card('#/emails', 'Emails', 'Email members')}
+      ${com ? card('#/manage-news', 'News', 'Post club news') : ''}`)}
+    ${com ? section('committee', 'Committee', html`${card('#/committee', 'Committee calendar', "Meetings and who's coming")}`) : ''}
+    ${canSetLevels(me) || mgr ? section('members', 'Members', html`
+      ${canSetLevels(me) ? card('#/members', 'Members and levels', mgr ? 'Approve and set levels' : 'Choose road captains', badge(pending, 'waiting')) : ''}
+      ${mgr ? html`
+        ${card('#/import', 'Import members', 'Membermojo CSV or Excel')}
+        ${card('#/odometer', 'Odometer round', 'Latest readings')}
+        ${card('#/reports', 'Attendance report', 'Rides and miles per person')}` : ''}`, badge(pending, 'waiting')) : ''}`;
 }
 
 export function garageView({ me, bikes, stats, signedUp, pending, mode, newToReview = 0 }, ui) {
@@ -793,8 +798,13 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
   const dueBikes = bikes.filter((b) => !b.last_reading || b.last_reading.read_on < round.from);
   const bike = (b) => {
     const due = !b.last_reading || b.last_reading.read_on < round.from;
+    const key = 'bike-' + b.id;
     return html`
-    <article class="card bike">
+    <details class="card bike fold" data-fold="${key}" ${attr(!!ui?.folds?.[key], 'open')}>
+      <summary class="bike-sum">
+        <span class="bike-thumb">${b.photo_url ? html`<img src="${b.photo_url}" alt="">` : icon.garage}</span>
+        <span class="bike-sum-name"><span class="ride-title">${b.make_model}</span>${due ? html`<span class="badge danger">Reading due</span>` : ''}</span>
+      </summary>
       <div class="bike-head">
         <button class="bike-photo" type="button" data-action="photo-open" data-id="${b.id}" aria-label="${b.photo_url ? 'Change' : 'Add'} photo of ${b.make_model}">
           ${b.photo_url ? html`<img src="${b.photo_url}" alt="${b.make_model}">` : html`<span class="ph">${icon.garage}<small>Add photo</small></span>`}
@@ -817,7 +827,7 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
         ${b.is_default ? '' : html`<button class="btn small outline" type="button" data-action="bike-default" data-id="${b.id}">Make default</button>`}
         <button class="btn small outline danger" type="button" data-action="bike-delete" data-id="${b.id}" data-name="${b.make_model}">Remove</button>
       </div>
-    </article>`;
+    </details>`;
   };
   const levelBtn = (level) => html`<button type="button" class="pill ${levelOf(me) === level ? 'on' : ''}" data-action="demo-level" data-level="${level}" aria-pressed="${(levelOf(me) === level) ? 'true' : 'false'}">${LEVELS[level]}</button>`;
   return html`
@@ -849,7 +859,8 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
       <button class="btn dashed block" type="button" data-action="bike-add">+ Add a bike</button>
     </div>
 
-    <h2 class="h2">My details</h2>
+    <details class="fold details-fold" data-fold="details" ${attr(!!ui?.folds?.details, 'open')}>
+    <summary class="h2 month"><span>My details</span></summary>
     <form class="card stack" data-form="profile">
       <div class="field"><label for="pn">Full name</label><input id="pn" name="full_name" value="${me.full_name}" maxlength="80" required autocomplete="name"></div>
       <div class="field"><label for="pr">Road name <span class="muted">(optional)</span></label><input id="pr" name="road_name" value="${me.road_name || ''}" maxlength="40"></div>
@@ -863,7 +874,7 @@ export function garageView({ me, bikes, stats, signedUp, pending, mode, newToRev
       </div>
       <p class="muted small">On a ride, the road captain can see your mobile number and emergency contact, but only if you are checked in to that ride. Please keep them up to date.</p>
       <button class="btn primary" type="submit">Save details</button>
-    </form>` : ''}
+    </form></details>` : ''}
 
     ${mode === 'demo' ? html`
       <h2 class="h2">Demo controls</h2>

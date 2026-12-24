@@ -39,6 +39,8 @@ const readViewAs = () => { try { return localStorage.getItem('tvc-view-as'); } c
 let session = null;
 const thisYear = new Date().getFullYear();
 const ui = {
+  manageOpen: {},
+  folds: {},
   tab: 'upcoming', openMonths: { public: {} }, modal: null, signin: { step: 'email', email: '', name: '', error: '' },
   claimError: '', report: { from: `${thisYear}-01-01`, to: todayStr() }, import: { text: '', result: null, numberFrom: 'auto' },
   summary: { from: `${thisYear}-01-01`, to: todayStr(), selected: new Set(), filter: 'all' }, odo: { round: '', filter: 'all' }, rides: { text: '', result: null }, regFilter: 'all',
@@ -117,7 +119,11 @@ async function getPage(r) {
       return { active: 'home', content: V.homeBody({ signedIn: true, latestNews: news[0] }) };
     }
     case 'news': {
-      return { active: 'home', content: V.newsView({ items: await store.listNews(), canEdit: isManager(me.role), editing: ui.newsEditing }) };
+      return { active: 'home', content: V.newsView({ items: await store.listNews() }) };
+    }
+    case 'manage-news': {
+      if (!(me.committee || isManager(me.role))) return notAvailable('News is posted by the committee and the club manager.');
+      return { active: 'manage', content: V.newsView({ items: await store.listNews(), canEdit: true, editing: ui.newsEditing, back: '#/manage' }) };
     }
     case 'committee': {
       if (!(me.committee || isManager(me.role))) return notAvailable('The committee calendar is for committee members and the club manager.');
@@ -135,7 +141,7 @@ async function getPage(r) {
         isManager(me.role) ? store.listMembers() : [],
         isReviewer(me.role) ? store.rideSummaries(addDays(todayStr(), -365), todayStr()) : [],
       ]);
-      return { active: 'manage', content: V.manageView({ me, pending: members.filter((m) => !m.approved).length, newToReview: recent.filter(isNewToReview).length }) };
+      return { active: 'manage', content: V.manageView({ me, open: ui.manageOpen, pending: members.filter((m) => !m.approved).length, newToReview: recent.filter(isNewToReview).length }) };
     }
     case 'summary': {
       if (!isReviewer(me.role)) return notAvailable('Only the head road captain and the club manager can see ride summaries.');
@@ -482,6 +488,7 @@ const actions = {
   'modal-close'() { ui.modal = null; return redraw(); },
   'meetings-all'() { ui.meetingsAll = !ui.meetingsAll; return redraw(); },
   'email-remove-person'(el) { saveMailDraft(); ui.mail.people = (ui.mail.people || []).filter((p) => p.member_number !== el.dataset.number); return redraw(); },
+  'cancel-go'(el) { ui.nextModal = { type: 'cancel', id: el.dataset.id, reason: 'weather' }; location.hash = '#/ride/' + el.dataset.id; },
   'cancel-open'(el) { ui.modal = { type: 'cancel', id: el.dataset.id, reason: 'weather' }; return redraw(); },
   async 'meeting-reply'(el) {
     const mine = (await store.listMeetingReplies()).find((r) => r.meeting_id === el.dataset.id && r.member_id === me.id);
@@ -949,6 +956,8 @@ document.addEventListener('input', (ev) => {
 // Remember which months someone has opened or shut, so a redraw keeps them that way.
 document.addEventListener('toggle', (ev) => {
   const el = ev.target;
+  if (el.matches?.('details.manage-section')) { ui.manageOpen[el.dataset.section] = el.open; return; }
+  if (el.matches?.('details[data-fold]')) { ui.folds[el.dataset.fold] = el.open; return; }
   if (el.matches?.('details[data-panel="email"]')) { ui.mail ||= {}; ui.mail.open = el.open; return; }
   if (el.matches?.('details.meet')) { if (el.open) ui.openMeeting = el.dataset.meeting; else if (ui.openMeeting === el.dataset.meeting) ui.openMeeting = null; return; }
   if (!el.matches?.('details.month-group')) return;
@@ -967,7 +976,7 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && ui.modal) { ui.modal = null; redraw(); }
 });
 
-window.addEventListener('hashchange', () => { ui.modal = null; window.scrollTo(0, 0); render(); });
+window.addEventListener('hashchange', () => { ui.modal = ui.nextModal || null; ui.nextModal = null; window.scrollTo(0, 0); render(); });
 
 // ---------------------------------------------------------------------------
 // Start

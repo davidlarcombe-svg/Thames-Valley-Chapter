@@ -320,3 +320,37 @@ main.home > div.home { min-height: 100vh; min-height: 100dvh; padding-bottom: en
 fieldset.field { border: 0; padding: 0; margin: 0; }
 fieldset.field legend { font-weight: 600; margin-bottom: 4px; }
 .btn.primary.danger { background: var(--red); border-color: var(--red); color: #fff; }
+
+/* Manage: sections that fold open and shut */
+.manage-section, .details-fold { margin-top: 4px; }
+.manage-section > summary, .details-fold > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 48px; margin: 0; }
+.manage-section > summary::-webkit-details-marker, .details-fold > summary::-webkit-details-marker { display: none; }
+.manage-section > summary::before, .details-fold > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; flex: none; }
+.manage-section[open] > summary::before, .details-fold[open] > summary::before { transform: rotate(45deg); }
+.manage-section > summary .badge { margin-left: auto; }
+.manage-section > .stack { gap: 8px; margin-bottom: 10px; }
+.link-card.compact { min-height: 52px; padding-top: 10px; padding-bottom: 10px; }
+.link-card.compact .ride-title { font-size: 16px; }
+.link-card.compact .muted.small { margin-top: 2px; }
+
+/* Committee calendar: title on one line */
+.title.one-line { font-size: clamp(22px, 7vw, 30px); white-space: nowrap; }
+
+/* Smaller emails box, label centred */
+.email-panel { padding: 0 16px; margin-top: 18px; }
+.email-panel > summary { min-height: 48px; justify-content: center; margin: 0; }
+.email-panel > summary .h2, .email-panel > summary h2 { margin: 0; line-height: 1; }
+.email-panel[open] { padding-bottom: 16px; }
+.email-panel[open] > summary { justify-content: flex-start; }
+
+/* Garage: bikes fold down to name and picture */
+.bike.fold > summary.bike-sum { list-style: none; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.bike.fold > summary::-webkit-details-marker { display: none; }
+.bike.fold > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); flex: none; transition: transform .15s; }
+.bike.fold[open] > summary::after { transform: rotate(-135deg); }
+.bike-thumb { width: 56px; height: 56px; border-radius: 10px; overflow: hidden; background: var(--surface-2, #22252a); display: grid; place-items: center; flex: none; color: var(--muted); }
+.bike-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.bike-sum-name { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.bike.fold[open] > summary { margin-bottom: 12px; }
+.bike.fold[open] > summary .bike-thumb { display: none; }
+.bike.fold[open] > summary .badge { display: none; }
