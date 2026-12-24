@@ -354,3 +354,11 @@ fieldset.field legend { font-weight: 600; margin-bottom: 4px; }
 .bike.fold[open] > summary { margin-bottom: 12px; }
 .bike.fold[open] > summary .bike-thumb { display: none; }
 .bike.fold[open] > summary .badge { display: none; }
+
+/* Rides list: date and title, then Going / Can't make it. Details on the ride page. */
+.card.ride.simple { display: flex; flex-direction: column; gap: 12px; }
+.card.ride.simple .ride-open { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; }
+.card.ride.simple .ride-main { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: 1; min-width: 0; }
+.card.ride.simple .chev { width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); flex: none; margin-right: 4px; }
+.card.ride.simple .rsvp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card.ride.simple .rsvp .btn { width: 100%; justify-content: center; }

@@ -252,26 +252,21 @@ function rideCard(r, today) {
   const p = dateParts(r.ride_date);
   const cancelled = r.status === 'cancelled';
   const past = r.ride_date < today;
+  const showButtons = RIDER_FEATURES && !cancelled && !past && r.status !== 'draft' && !r.register_closed;
   return html`
-    <article class="card ride ${cancelled ? 'is-cancelled' : ''}">
-      <div class="ride-top">
+    <article class="card ride simple ${cancelled ? 'is-cancelled' : ''}">
+      <a class="ride-top ride-open" href="#/ride/${r.id}">
         <div class="datebox" aria-hidden="true"><span class="mon">${p.mon}</span><span class="day">${p.day}</span><span class="dow">${p.dow}</span></div>
         <div class="ride-main">
-          <a class="ride-title" href="#/ride/${r.id}">${r.title}</a>
+          <span class="ride-title">${r.title}</span>
           <span class="visually-hidden">${longDate(r.ride_date)}</span>
           ${r.status === 'draft' ? html`<span class="badge">Draft</span>` : ''}
           ${cancelled ? html`<span class="badge danger">Cancelled${r.cancel_reason ? ` (${r.cancel_reason})` : ''}</span>` : ''}
-          <dl class="where">
-            <div><dt>Meet</dt><dd>${hhmm(r.meet_time)} · ${r.meet_place}</dd></div>
-            <div><dt>Finish</dt><dd>${r.end_time ? `${hhmm(r.end_time)} · ` : ''}${r.end_place}</dd></div>
-            ${r.distance_miles ? html`<div><dt>Miles</dt><dd>${num(r.distance_miles)}</dd></div>` : ''}
-          </dl>
+          ${r.register_closed && !cancelled ? html`<span class="badge">Finished</span>` : ''}
         </div>
-      </div>
-      ${RIDER_FEATURES ? html`<div class="ride-foot">
-        <span class="muted">${plural(r.going_count, 'rider', 'riders')} ${past ? 'went' : 'going'}</span>
-        ${cancelled || past || r.status === 'draft' ? '' : r.register_closed ? html`<span class="badge">Finished</span>` : rsvpButtons(r)}
-      </div>` : ''}
+        <span class="chev" aria-hidden="true"></span>
+      </a>
+      ${showButtons ? rsvpButtons(r) : ''}
     </article>`;
 }
 
