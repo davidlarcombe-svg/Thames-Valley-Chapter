@@ -30,7 +30,7 @@ main { padding: 8px 16px 24px; display: flex; flex-direction: column; gap: 14px;
 .eyebrow { font: 600 12px var(--body); letter-spacing: .01em;  color: var(--orange); margin-bottom: -8px; }
 .title { font: 700 30px/1.1 var(--head); text-transform: uppercase; letter-spacing: .01em; }
 .title.tight { font-size: 24px; }
-.h2 { font: 600 19px/1.2 var(--head);  letter-spacing: .01em; margin-top: 6px; }
+.h2 { font: 600 16px/1.2 var(--head); text-transform: uppercase; letter-spacing: .1em; color: var(--orange); margin-top: 6px; }
 .label { font: 600 12px var(--body); letter-spacing: .01em;  color: var(--muted); }
 .label.accent { color: var(--orange); }
 .empty { color: var(--muted); text-align: center; padding: 22px 8px; border: 1px dashed var(--line); border-radius: var(--radius); }
@@ -195,7 +195,7 @@ details.notice summary { cursor: pointer; min-height: 32px; }
 
 
 /* ---- rider phase: months, RSVP, bikes, odometer, summaries ---- */
-.h2.month { margin-top: 14px; color: var(--orange); font-size: 16px; letter-spacing: .1em; }
+.h2.month { margin-top: 14px; }
 .rsvp { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .rsvp .btn { min-width: 0; padding: 0 14px; }
 .btn.no-on { background: var(--panel2); border-color: var(--muted); color: var(--text); }
