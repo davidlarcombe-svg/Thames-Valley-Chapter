@@ -284,8 +284,8 @@ main.home > div.home { min-height: 100vh; min-height: 100dvh; padding-bottom: en
 .home-name { display: flex; flex-direction: column; align-items: center; line-height: 1; }
 .home-name b { font: 700 28px var(--head); letter-spacing: .06em; }
 .home-name span { color: var(--orange); font: 600 14px var(--head); letter-spacing: .4em; margin-top: 6px; }
-.home-buttons { display: flex; flex-direction: column; gap: 14px; }
-.btn.big { min-height: 60px; font-size: 18px; position: relative; }
+.home-buttons { display: flex; flex-direction: column; gap: 12px; width: 80%; max-width: 340px; margin: 0 auto; }
+.btn.big { min-height: 48px; font-size: 15px; position: relative; }
 .home-news-date { position: absolute; right: 18px; font-size: 12px; color: var(--muted); font-weight: 400; }
 .home-foot { margin-top: auto; padding: 40px 0 24px; }
 .home-foot .larco { margin-top: 0; }

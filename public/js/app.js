@@ -49,9 +49,9 @@ async function act(fn, okText) {
 // ---------------------------------------------------------------------------
 function route() {
   const h = location.hash;
-  if (!h.startsWith('#/')) return { name: 'rides', arg: null };
+  if (!h.startsWith('#/')) return { name: 'home', arg: null };
   const [name, arg] = h.slice(2).split('?')[0].split('/');
-  return { name: name || 'rides', arg: arg || null };
+  return { name: name || 'home', arg: arg || null };
 }
 
 const notAvailable = (text) => ({ active: 'rides', content: V.messageView('Not available', text) });
@@ -517,6 +517,11 @@ const actions = {
 
   // sign-in
   'show-signin'() { ui.showSignin = true; return render(); },
+  'go-home'() {
+    ui.showSignin = false; ui.modal = null; ui.signin = { step: 'email', email: '', name: '', error: '' };
+    if (location.hash === '#/' || location.hash === '') return render();
+    location.hash = '#/';
+  },
   'hide-signin'() { ui.showSignin = false; ui.signin = { step: 'email', email: '', name: '', error: '' }; return render(); },
   'signin-restart'() { ui.signin = { step: 'email', email: ui.signin.email, name: ui.signin.name, error: '' }; return render(); },
   refresh() { return render(); },

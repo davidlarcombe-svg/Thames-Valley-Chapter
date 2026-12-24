@@ -29,7 +29,7 @@ export function viewSwitcher(viewAs) {
 
 export function page({ me, active, mode, pending = 0, viewAs = null }, content, modal = '') {
   const items = [
-    ['rides', '#/', 'Rides', icon.rides],
+    ['rides', '#/rides', 'Rides', icon.rides],
     isStaff(me.role) && ['checkin', '#/checkin', 'Check-in', icon.checkin],
     isManager(me.role) && ['new', '#/new', 'New ride', icon.plus],
     ['garage', '#/garage', RIDER_FEATURES ? 'Garage' : 'Account', icon.garage],
@@ -39,7 +39,7 @@ export function page({ me, active, mode, pending = 0, viewAs = null }, content, 
     ${mode === 'demo' ? html`<div class="demo-banner">Demo mode: sample data, saved only on this device${DEMO_FORCED ? html` · <a href="?demo=0#/">leave the demo</a>` : RIDER_FEATURES && !(window.APP_CONFIG || {}).RIDER_FEATURES ? html` · <a href="?full=0#/">switch to the current version</a>` : ''}</div>` : ''}
     ${viewAs && viewAs !== 'manager' ? html`<div class="demo-banner view-banner">Viewing as ${LEVELS[viewAs]} · <button type="button" class="linklike" data-action="view-as" data-level="manager">back to club manager</button></div>` : ''}
     <header class="topbar">
-      <a class="brand" href="#/home" aria-label="Thames Valley Chapter, home">
+      <a class="brand" href="#/" aria-label="Thames Valley Chapter, home">
         <img src="icons/logo-96.png" alt="" width="40" height="40">
         <span class="brand-text"><b>THAMES VALLEY</b><small>CHAPTER</small></span>
       </a>
@@ -75,10 +75,10 @@ const larcoCredit = (withLogo = false) => (withLogo
 export function authShell(content, action = '') {
   return html`
     <header class="topbar solo">
-      <span class="brand">
+      <a class="brand" href="#/" data-action="go-home" aria-label="Thames Valley Chapter, home">
         <img src="icons/logo-96.png" alt="" width="40" height="40">
         <span class="brand-text"><b>THAMES VALLEY</b><small>CHAPTER</small></span>
-      </span>
+      </a>
       ${action}
     </header>
     <main id="main">${content}</main>`;
@@ -107,7 +107,7 @@ export function homeBody({ signedIn = false, latestNews = null }) {
         <img class="home-logo" src="icons/icon-512.png" alt="Thames Valley Chapter" width="220" height="220">
       </div>
       <nav class="home-buttons" aria-label="Main">
-        <a class="btn primary block big" href="${signedIn ? '#/' : '#/public'}">Upcoming rides</a>
+        <a class="btn primary block big" href="${signedIn ? '#/rides' : '#/public'}">Upcoming rides</a>
         <a class="btn outline block big" href="#/news">News${latestNews ? html`<span class="home-news-date">${niceDate(latestNews.published_on)}</span>` : ''}</a>
       </nav>
       <footer class="home-foot">${larcoCredit(true)}</footer>
@@ -127,7 +127,7 @@ export function newsView({ items, canEdit = false, editing = null }) {
         ${n ? html`<button class="btn ghost" type="button" data-action="news-cancel">Cancel</button>` : ''}</div>
     </form>`;
   return html`
-    <a class="back" href="#/home">${icon.back} Home</a>
+    <a class="back" href="#/">${icon.back} Home</a>
     <h1 class="title">News</h1>
     ${canEdit && !editing ? form(null) : ''}
     ${items.length ? html`<div class="stack">${items.map((n) => (editing === n.id ? form(n) : html`
@@ -232,7 +232,7 @@ export function pendingView({ me, error }) {
 }
 
 export const messageView = (title, text, back = true) => html`
-  ${back ? html`<a class="back" href="#/">${icon.back} Rides</a>` : ''}
+  ${back ? html`<a class="back" href="#/rides">${icon.back} Rides</a>` : ''}
   <h1 class="title">${title}</h1><p class="muted">${text}</p>`;
 
 // ---------------------------------------------------------------------------
@@ -313,7 +313,7 @@ export function rideView({ me, ride, going, bikes }) {
   const open = !past && !cancelled && ride.status !== 'draft';
   const selected = mine ? ride.my_signup.bike_id || '' : (bikes.find((b) => b.is_default) || bikes[0])?.id || '';
   return html`
-    <a class="back" href="#/">${icon.back} Rides</a>
+    <a class="back" href="#/rides">${icon.back} Rides</a>
     <p class="eyebrow">${longDate(ride.ride_date)}</p>
     <h1 class="title">${ride.title}</h1>
     ${ride.status === 'draft' ? html`<span class="badge">Draft, only you can see this</span>` : ''}
@@ -801,7 +801,7 @@ export function rideFormView({ ride, members }) {
   const isNew = !ride;
   const isDraft = isNew || r.status === 'draft';
   return html`
-    <a class="back" href="${isNew ? '#/' : `#/ride/${r.id}`}">${icon.back} ${isNew ? 'Rides' : 'Back to ride'}</a>
+    <a class="back" href="${isNew ? '#/rides' : `#/ride/${r.id}`}">${icon.back} ${isNew ? 'Rides' : 'Back to ride'}</a>
     <p class="eyebrow">Club manager</p>
     <h1 class="title">${isNew ? 'Post a ride' : 'Edit ride'}</h1>
     ${isNew ? html`<p class="muted">Planning the whole year? <a href="#/import-rides">Import the calendar from a spreadsheet</a> instead.</p>` : ''}
