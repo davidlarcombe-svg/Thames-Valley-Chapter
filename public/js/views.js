@@ -67,10 +67,10 @@ export function page({ me, active, mode, pending = 0, viewAs = null }, content, 
 
 /** Frame for screens shown before someone is signed in / approved. */
 /** Larco Apps credit: logo on the sign-in screen, one text line on the rides home pages.
- *  The address is plain text for now. Once the domain is registered, make it a link. */
+ *  The address links to the Larco Apps website in a new tab. */
 const larcoCredit = (withLogo = false) => (withLogo
-  ? html`<div class="larco">App created by<b><svg viewBox="0 0 68 68" width="22" height="22" aria-hidden="true"><rect x="4" y="4" width="60" height="60" rx="14" fill="#00a86b"/><path d="M20 16V48H50" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="24" r="6" fill="#ffd6e0"/></svg>Larco Apps</b>www.larcoapps.com</div>`
-  : html`<p class="larco">App created by Larco Apps · www.larcoapps.com</p>`);
+  ? html`<div class="larco">App created by<b><svg viewBox="0 0 68 68" width="22" height="22" aria-hidden="true"><rect x="4" y="4" width="60" height="60" rx="14" fill="#00a86b"/><path d="M20 16V48H50" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="46" cy="24" r="6" fill="#ffd6e0"/></svg>Larco Apps</b><a href="https://www.larcoapps.com" target="_blank" rel="noopener">www.larcoapps.com</a></div>`
+  : html`<p class="larco">App created by Larco Apps · <a href="https://www.larcoapps.com" target="_blank" rel="noopener">www.larcoapps.com</a></p>`);
 
 export function authShell(content, action = '') {
   return html`
